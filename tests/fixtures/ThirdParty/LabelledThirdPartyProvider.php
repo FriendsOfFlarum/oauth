@@ -11,9 +11,6 @@
 
 namespace FoF\OAuth\Tests\fixtures\ThirdParty;
 
-/**
- * A provider whose button label is set by the admin, as fof/passport's is.
- */
 class LabelledThirdPartyProvider extends ThirdPartyProvider
 {
     public function name(): string

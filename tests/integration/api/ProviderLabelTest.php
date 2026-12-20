@@ -15,6 +15,7 @@ use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use FoF\OAuth\Extend\RegisterProvider;
 use FoF\OAuth\Tests\fixtures\ThirdParty\LabelledThirdPartyProvider;
+use Illuminate\Contracts\Cache\Repository;
 use PHPUnit\Framework\Attributes\Test;
 
 class ProviderLabelTest extends TestCase
@@ -76,6 +77,38 @@ class ProviderLabelTest extends TestCase
     public function an_empty_label_is_sent_as_null(): void
     {
         $this->assertNull($this->forumProviders()['labelled']['label']);
+    }
+
+    #[Test]
+    public function a_label_that_is_zero_is_kept(): void
+    {
+        $this->setting('fof-oauth.labelled.button_title', '0');
+
+        $this->assertSame('0', $this->forumProviders()['labelled']['label']);
+    }
+
+    #[Test]
+    public function saving_the_label_setting_clears_the_cached_payload(): void
+    {
+        $this->config('debug', false);
+        $this->setting('fof-oauth.labelled.button_title', 'Old label');
+
+        $this->assertSame('Old label', $this->forumProviders()['labelled']['label']);
+
+        /** @var Repository $cache */
+        $cache = $this->app()->getContainer()->make(Repository::class);
+        $cached = array_column($cache->get('fof-oauth.providers.forum'), null, 'name');
+        $this->assertSame('Old label', $cached['labelled']['label']);
+
+        $response = $this->send(
+            $this->request('POST', '/api/settings', [
+                'authenticatedAs' => 1,
+                'json'            => ['fof-oauth.labelled.button_title' => 'New label'],
+            ])
+        );
+
+        $this->assertSame(204, $response->getStatusCode());
+        $this->assertNull($cache->get('fof-oauth.providers.forum'));
     }
 
     #[Test]
