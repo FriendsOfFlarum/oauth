@@ -112,6 +112,29 @@ class ProviderLabelTest extends TestCase
     }
 
     #[Test]
+    public function resetting_the_extensions_settings_clears_the_cached_payload(): void
+    {
+        $this->config('debug', false);
+        $this->setting('fof-oauth.labelled.button_title', 'Old label');
+
+        $this->assertSame('Old label', $this->forumProviders()['labelled']['label']);
+
+        /** @var Repository $cache */
+        $cache = $this->app()->getContainer()->make(Repository::class);
+        $this->assertNotNull($cache->get('fof-oauth.providers.forum'));
+
+        $response = $this->send(
+            $this->request('DELETE', '/api/settings', [
+                'authenticatedAs' => 1,
+                'json'            => ['extensionId' => 'fof-oauth', 'keys' => ['fof-oauth.labelled.button_title']],
+            ])
+        );
+
+        $this->assertSame(204, $response->getStatusCode());
+        $this->assertNull($cache->get('fof-oauth.providers.forum'));
+    }
+
+    #[Test]
     public function linked_accounts_include_a_providers_label(): void
     {
         $this->setting('fof-oauth.labelled.button_title', 'Log in with Example');
