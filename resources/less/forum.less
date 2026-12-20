@@ -18,7 +18,7 @@
   .Button-label {
     // Margin that meets Google requirements
     // We use it everywhere for consistency
-    margin-left: 24px;
+    margin-inline-start: 24px;
   }
 
   &.LogInButton--discord {
@@ -95,7 +95,7 @@
 
     .Button-icon {
       font-size: 30px;
-      margin-right: 0;
+      margin-inline-end: 0;
     }
   }
 
@@ -131,13 +131,14 @@
 
   .FoFLogInButton {
     .Button-label {
-      margin-left: 4px;
+      margin-inline-start: 4px;
     }
   }
 
   &-item {
     display: flex;
-    padding: 16px 16px 16px 0;
+    padding: 16px;
+    padding-inline-start: 0;
     background-color: var(--control-bg);
     color: var(--control-color);
     border-radius: @border-radius;
@@ -171,10 +172,10 @@
     &-actions {
       display: flex;
       align-items: center;
-      margin-left: auto;
+      margin-inline-start: auto;
 
       > *:not(:first-child) {
-        margin-left: 8px;
+        margin-inline-start: 8px;
       }
     }
 
