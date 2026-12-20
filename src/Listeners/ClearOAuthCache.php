@@ -13,6 +13,7 @@ namespace FoF\OAuth\Listeners;
 
 use Flarum\Extension\Event\Disabling;
 use Flarum\Extension\Event\Enabling;
+use Flarum\Settings\Event\Reset;
 use Flarum\Settings\Event\Saving;
 use Illuminate\Contracts\Cache\Store as Cache;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -28,6 +29,7 @@ class ClearOAuthCache
     public function subscribe(Dispatcher $events): void
     {
         $events->listen(Saving::class, [$this, 'settingsSaved']);
+        $events->listen(Reset::class, [$this, 'settingsReset']);
         $events->listen([Enabling::class, Disabling::class], [$this, 'clearOauthCache']);
     }
 
@@ -39,10 +41,24 @@ class ClearOAuthCache
 
     public function settingsSaved(Saving $event): void
     {
-        foreach (array_keys($event->settings) as $key) {
+        $this->clearIfOAuthSettings(array_keys($event->settings));
+    }
+
+    public function settingsReset(Reset $event): void
+    {
+        $this->clearIfOAuthSettings($event->keys);
+    }
+
+    /**
+     * @param string[] $keys
+     */
+    protected function clearIfOAuthSettings(array $keys): void
+    {
+        foreach ($keys as $key) {
             if (Str::startsWith($key, 'fof-oauth')) {
                 $this->clearOauthCache();
-                break; // Exit the loop once the cache is cleared
+
+                return;
             }
         }
     }

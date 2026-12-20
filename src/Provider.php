@@ -42,6 +42,18 @@ abstract class Provider
         return 0;
     }
 
+    /**
+     * Text for this provider's log in and link buttons, in place of the `fof-oauth.forum.log_in.with_{name}_button`
+     * translation; null or an empty string uses the translation.
+     *
+     * The provider list is cached for every language, so return text the admin set rather than a translation. The
+     * cache is cleared when a `fof-oauth.*` setting is saved, so keep the text in one of those.
+     */
+    public function label(): ?string
+    {
+        return null;
+    }
+
     // Controller options
 
     abstract public function provider(string $redirectUri): ?AbstractProvider;

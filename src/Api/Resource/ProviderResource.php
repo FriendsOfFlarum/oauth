@@ -137,6 +137,9 @@ class ProviderResource extends AbstractDatabaseResource
                 ->get(fn (LoginProvider $loginProvider) => $this->getProviderAttr($loginProvider->provider, 'name') ?? $loginProvider->provider),
             Schema\Str::make('icon')
                 ->get($this->useProviderAttribute('icon', 'fas fa-question')),
+            Schema\Str::make('label')
+                ->nullable()
+                ->get($this->useProviderAttribute('label')),
             Schema\Integer::make('priority')
                 ->get($this->useProviderAttribute('priority', -100)),
             Schema\Boolean::make('orphaned')

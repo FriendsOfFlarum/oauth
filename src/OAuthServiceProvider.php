@@ -115,10 +115,13 @@ class OAuthServiceProvider extends AbstractServiceProvider
                 return null;
             }
 
+            $label = $provider->label();
+
             return [
                 'name'     => $provider->name(),
                 'icon'     => $provider->icon(),
                 'priority' => $provider->priority(),
+                'label'    => $label === '' ? null : $label,
             ];
         }, iterator_to_array($providers))));
     }

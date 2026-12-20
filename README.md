@@ -88,6 +88,8 @@ You can replace the text for the forum sign in buttons in two ways:
 - Use `fof-oauth.forum.providers.<name>` to replace the name of the provider on the forum side
 - Use `fof-oauth.forum.log_in.with_<name>_button` to replace the entire button "Log In with \<name\>" text
 
+A provider whose button label is an admin setting uses that setting instead (see `label()` in [UPGRADE.md](UPGRADE.md)).
+
 #### Logging in with another Flarum forum
 
 The **Flarum** provider lets members log in with their account on another Flarum forum, which needs the [OAuth Provider](https://github.com/flarum/oauth-provider) extension:

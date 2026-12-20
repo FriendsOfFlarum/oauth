@@ -13,6 +13,7 @@ export type OAuthProvider = {
   name: string;
   icon: string;
   priority: number;
+  label: string | null;
 } | null;
 
 /**
@@ -42,7 +43,7 @@ export default function () {
     const enabledOAuthProviders =
       app.forum.attribute<OAuthProvider[]>('fof-oauth')?.filter((provider): provider is NonNullable<OAuthProvider> => provider !== null) ?? [];
 
-    enabledOAuthProviders.forEach(({ name, icon, priority }) => {
+    enabledOAuthProviders.forEach(({ name, icon, priority, label }) => {
       // Signing in with this provider again would only repeat the unverified email notice.
       if (name === app.fof_oauth_unverifiedEmailProvider) return;
 
@@ -56,9 +57,10 @@ export default function () {
         name,
         <div className={`LogInButtonContainer LogInButtonContainer--${name}`}>
           <LogInButton className={className} icon={icon} path={`/auth/${name}`}>
-            {app.translator.trans(`fof-oauth.forum.log_in.with_${name}_button`, {
-              provider: app.translator.trans(`fof-oauth.forum.providers.${name}`),
-            })}
+            {label ||
+              app.translator.trans(`fof-oauth.forum.log_in.with_${name}_button`, {
+                provider: app.translator.trans(`fof-oauth.forum.providers.${name}`),
+              })}
           </LogInButton>
         </div>,
         priority
