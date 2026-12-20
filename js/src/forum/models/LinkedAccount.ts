@@ -9,6 +9,10 @@ export default class LinkedAccount extends Model {
     return Model.attribute<string>('icon').call(this);
   }
 
+  label() {
+    return Model.attribute<string | null>('label').call(this);
+  }
+
   priority() {
     return Model.attribute<number>('priority').call(this);
   }

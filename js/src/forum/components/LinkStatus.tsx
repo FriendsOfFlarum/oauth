@@ -79,9 +79,10 @@ export default class LinkStatus extends Component<ILinkStatusAttrs, LinkStatusSt
             }}
             loading={this.state.loading}
           >
-            {app.translator.trans(`fof-oauth.forum.log_in.with_${provider.name()}_button`, {
-              provider: app.translator.trans(`fof-oauth.forum.providers.${provider.name()}`),
-            })}
+            {provider.label() ||
+              app.translator.trans(`fof-oauth.forum.log_in.with_${provider.name()}_button`, {
+                provider: app.translator.trans(`fof-oauth.forum.providers.${provider.name()}`),
+              })}
           </Button>
         </div>
       );

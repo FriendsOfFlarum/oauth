@@ -129,6 +129,19 @@ public function avatarUrl(mixed $user, string $token): ?string
 
 Return `null` rather than a generic placeholder image: a placeholder is fine for a new account, but shouldn't be given to an existing one.
 
+### 12. Button labels set by the admin: `label()` (new)
+
+The log in button, and the button that links your provider under Linked accounts, are labelled from the `fof-oauth.forum.log_in.with_{name}_button` translation. If the label is an admin setting instead (for example a generic provider that connects to any server), return it from `label()`, which is used in place of the translation when it isn't `null` or empty:
+
+```php
+public function label(): ?string
+{
+    return $this->getSetting('button_title');
+}
+```
+
+The provider list is cached for every language, so return the admin's text, not a translation. The cache is cleared when a `fof-oauth.*` setting is saved: keep the label in a `fof-oauth.<name>.*` setting, like the fields from `fields()`.
+
 ---
 
 ## Full example provider
