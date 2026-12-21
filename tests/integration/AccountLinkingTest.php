@@ -127,6 +127,7 @@ class AccountLinkingTest extends TestCase
 
         // Expect an error response (401) due to user mismatch.
         $this->assertEquals(401, $callback->getStatusCode());
+        $this->assertStringContainsString('<a href="/settings">', (string) $callback->getBody());
     }
 
     // -------------------------------------------------------------------------
@@ -157,6 +158,7 @@ class AccountLinkingTest extends TestCase
         );
 
         $this->assertEquals(401, $callback->getStatusCode());
+        $this->assertStringContainsString('<a href="/settings">', (string) $callback->getBody());
     }
 
     // -------------------------------------------------------------------------

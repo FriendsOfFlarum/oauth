@@ -11,6 +11,9 @@
 
 namespace FoF\OAuth\Tests\unit\Controllers;
 
+use Flarum\Http\RouteCollection;
+use Flarum\Http\RouteCollectionUrlGenerator;
+use Flarum\Http\UrlGenerator;
 use Flarum\Testing\unit\TestCase;
 use FoF\OAuth\Controllers\AbstractOAuthController;
 use Illuminate\Session\Store;
@@ -39,7 +42,10 @@ class AbstractOAuthControllerTest extends TestCase
         return new class() extends AbstractOAuthController {
             public function __construct()
             {
-                // No-op: we only test the concrete methods, not the full flow.
+                $url = m::mock(UrlGenerator::class);
+                $url->shouldReceive('to')->with('forum')
+                    ->andReturn(new RouteCollectionUrlGenerator('https://forum.example.com', new RouteCollection()));
+                $this->url = $url;
             }
 
             public function callValidateReturnTo(string $returnTo, ServerRequestInterface $request): string

@@ -29,6 +29,8 @@ class AuthenticationException extends Exception implements KnownError
         'already_linked' => [],
     ];
 
+    public ?string $returnTo = null;
+
     public function getShortCode(): string
     {
         $message = trim($this->getMessage());

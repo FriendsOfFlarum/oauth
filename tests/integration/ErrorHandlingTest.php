@@ -11,17 +11,16 @@
 
 namespace FoF\OAuth\Tests\integration;
 
-use Dflydev\FigCookies\SetCookies;
-use Flarum\Extend;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use FoF\OAuth\Controllers\AbstractOAuthController;
 use Illuminate\Contracts\Cache\Store as CacheStore;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
-use Psr\Http\Message\ResponseInterface;
 
 class ErrorHandlingTest extends TestCase
 {
+    use PerformsOAuthLogin;
     use RetrievesAuthorizedUsers;
 
     protected function setUp(): void
@@ -49,7 +48,7 @@ class ErrorHandlingTest extends TestCase
         $response = $this->send(
             $this->request('GET', '/auth/gitlab')
                 ->withQueryParams(['code' => 'some-code', 'state' => 'TAMPERED'])
-                ->withCookieParams($this->toRequestCookies($init))
+                ->withCookieParams($this->cookiesFrom($init))
         );
 
         $this->assertEquals(401, $response->getStatusCode());
@@ -72,7 +71,7 @@ class ErrorHandlingTest extends TestCase
         $response = $this->send(
             $this->request('GET', '/auth/gitlab')
                 ->withQueryParams(['code' => 'code', 'state' => 'bad'])
-                ->withCookieParams($this->toRequestCookies($init))
+                ->withCookieParams($this->cookiesFrom($init))
         );
 
         $body = (string) $response->getBody();
@@ -82,34 +81,70 @@ class ErrorHandlingTest extends TestCase
     }
 
     #[Test]
-    public function error_page_back_link_ignores_an_unsafe_cached_returnTo(): void
+    #[DataProvider('signupReturnPaths')]
+    public function error_page_back_link_preserves_return_path_when_signup_suggestions_fail(string $returnTo, string $expected): void
     {
-        $this->extend((new Extend\View())->extendNamespace('flarum.forum', __DIR__.'/../fixtures/views'));
+        $this->config('url', 'http://localhost/forum');
+        $this->mockGitlab(['id' => 999, 'username' => 'newcomer', 'email' => '']);
 
-        $init = $this->send($this->request('GET', '/auth/gitlab'));
-        $cookies = $this->toRequestCookies($init);
+        $route = '/forum/auth/gitlab';
+        $query = $returnTo === '' ? [] : ['returnTo' => $returnTo];
+        $init = $this->send($this->request('GET', $route)->withQueryParams($query));
+        $this->assertEquals(302, $init->getStatusCode());
 
-        // Older releases stored returnTo after a weaker check; such an entry can still be in the cache.
+        parse_str((string) parse_url($init->getHeaderLine('Location'), PHP_URL_QUERY), $providerQuery);
+        $cookies = $this->cookiesFrom($init);
+        $response = $this->send(
+            $this->request('GET', $route)
+                ->withQueryParams(['code' => 'code', 'state' => $providerQuery['state']])
+                ->withCookieParams($cookies)
+        );
+
+        $this->assertEquals(401, $response->getStatusCode());
+        $this->assertStringContainsString('<a href="'.$expected.'">Back</a>', (string) $response->getBody());
+        $this->assertNull($this->app()->getContainer()->make(CacheStore::class)
+            ->get(AbstractOAuthController::SESSION_RETURN_TO.'_'.$cookies['flarum_session']));
+    }
+
+    public static function signupReturnPaths(): array
+    {
+        return [
+            'discussion' => ['/forum/d/1-some-discussion', '/forum/d/1-some-discussion'],
+            'auth return path' => ['/forum/auth/gitlab', '/forum/'],
+            'missing return path' => ['', '/forum/'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('cachedReturnPaths')]
+    public function error_page_back_link_validates_the_cached_path(string $cached, string $expectedHref): void
+    {
+        $this->config('url', 'http://localhost/forum');
+        $route = '/forum/auth/gitlab';
+
+        $init = $this->send($this->request('GET', $route));
+        $cookies = $this->cookiesFrom($init);
+
         $this->app()->getContainer()->make(CacheStore::class)
-            ->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$cookies['flarum_session'], '/\\evil.example');
+            ->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$cookies['flarum_session'], $cached);
 
         $response = $this->send(
-            $this->request('GET', '/auth/gitlab')
+            $this->request('GET', $route)
                 ->withQueryParams(['code' => 'code', 'state' => 'TAMPERED'])
                 ->withCookieParams($cookies)
         );
 
         $this->assertEquals(401, $response->getStatusCode());
-        $this->assertStringContainsString('<a href="http://localhost">Back</a>', (string) $response->getBody());
+        $this->assertStringContainsString('<a href="'.$expectedHref.'">Back</a>', (string) $response->getBody());
     }
 
-    private function toRequestCookies(ResponseInterface $response): array
+    public static function cachedReturnPaths(): array
     {
-        $cookies = [];
-        foreach (SetCookies::fromResponse($response)->getAll() as $cookie) {
-            $cookies[$cookie->getName()] = $cookie->getValue();
-        }
-
-        return $cookies;
+        return [
+            'discussion' => ['/forum/d/42', '/forum/d/42'],
+            'auth route' => ['/forum/auth/gitlab', '/forum/'],
+            'old root fallback' => ['/', '/forum/'],
+            'escaped query' => ['/forum/d/42?q="A&B"', '/forum/d/42?q=&quot;A&amp;B&quot;'],
+        ];
     }
 }

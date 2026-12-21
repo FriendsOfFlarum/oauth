@@ -16,6 +16,7 @@ use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
 use FoF\OAuth\Controllers\AbstractOAuthController;
 use Illuminate\Contracts\Cache\Store as CacheStore;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
@@ -46,6 +47,52 @@ class ReturnToRedirectTest extends TestCase
     }
 
     #[Test]
+    #[DataProvider('forumReturnPaths')]
+    public function registration_redirect_uses_a_valid_forum_path(string|array|null $returnTo, ?string $referer, string $expected): void
+    {
+        $this->config('url', 'http://localhost/forum');
+        $this->mockGitlab(['id' => 999, 'username' => 'newcomer', 'email' => 'newcomer@machine.local', 'confirmed_at' => '2021-01-01T00:00:00Z']);
+
+        $request = $this->request('GET', '/forum/auth/gitlab');
+        if ($returnTo !== null) {
+            $request = $request->withQueryParams(['returnTo' => $returnTo]);
+        }
+        if ($referer !== null) {
+            $request = $request->withHeader('Referer', $referer);
+        }
+
+        $init = $this->send($request);
+        $this->assertSame(302, $init->getStatusCode());
+        parse_str((string) parse_url($init->getHeaderLine('Location'), PHP_URL_QUERY), $providerQuery);
+
+        $callback = $this->send(
+            $this->request('GET', '/forum/auth/gitlab')
+                ->withQueryParams(['code' => 'code', 'state' => $providerQuery['state']])
+                ->withCookieParams($this->cookiesFrom($init))
+        );
+
+        $this->assertSame(302, $callback->getStatusCode());
+        $this->assertStringStartsWith($expected, $callback->getHeaderLine('Location'));
+    }
+
+    public static function forumReturnPaths(): array
+    {
+        return [
+            'missing' => [null, null, '/forum/?_flarum_auth='],
+            'auth path' => ['/forum/auth/gitlab', null, '/forum/?_flarum_auth='],
+            'auth referer' => [null, 'http://localhost/forum/auth/gitlab', '/forum/?_flarum_auth='],
+            'unexpected query type' => [['/forum/d/42'], null, '/forum/?_flarum_auth='],
+            'invalid UTF-8' => ["/forum/d/\xFF", null, '/forum/?_flarum_auth='],
+            'sibling path' => ['/forum-help', null, '/forum/?_flarum_auth='],
+            'encoded discussion' => ['/forum/d/42-caf%C3%A9', null, '/forum/d/42-caf%C3%A9?_flarum_auth='],
+            'noncanonical path' => ['/forum/d/%2E/42', null, '/forum/?_flarum_auth='],
+            'forum base with query' => ['/forum?sort=latest', null, '/forum?sort=latest&_flarum_auth='],
+            'discussion with query' => ['/forum/d/42?page=2', null, '/forum/d/42?page=2&_flarum_auth='],
+            'discussion referer' => [null, 'http://localhost/forum/d/42', '/forum/d/42?_flarum_auth='],
+        ];
+    }
+
+    #[Test]
     public function registration_token_is_not_sent_to_a_backslash_returnTo(): void
     {
         $this->mockGitlab(['id' => 999, 'username' => 'newcomer', 'email' => 'newcomer@machine.local', 'confirmed_at' => '2021-01-01T00:00:00Z']);
@@ -66,24 +113,40 @@ class ReturnToRedirectTest extends TestCase
     }
 
     #[Test]
-    public function registration_token_is_not_sent_to_an_unsafe_returnTo_cached_before_the_fix(): void
+    #[DataProvider('cachedReturnPaths')]
+    public function callback_revalidates_the_cached_return_path(mixed $cached, string $expected): void
     {
+        $this->config('url', 'http://localhost/forum');
         $this->mockGitlab(['id' => 999, 'username' => 'newcomer', 'email' => 'newcomer@machine.local', 'confirmed_at' => '2021-01-01T00:00:00Z']);
 
-        $init = $this->send($this->request('GET', '/auth/gitlab')->withQueryParams(['returnTo' => '/']));
+        $init = $this->send($this->request('GET', '/forum/auth/gitlab')->withQueryParams(['returnTo' => '/forum/']));
         $cookies = $this->cookiesFrom($init);
         parse_str((string) parse_url($init->getHeaderLine('Location'), PHP_URL_QUERY), $query);
 
         // Older releases stored returnTo after a weaker check; such an entry can still be in the cache.
         $this->app()->getContainer()->make(CacheStore::class)
-            ->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$cookies['flarum_session'], '/\\evil.example');
+            ->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$cookies['flarum_session'], $cached);
 
         $callback = $this->send(
-            $this->request('GET', '/auth/gitlab')
+            $this->request('GET', '/forum/auth/gitlab')
                 ->withQueryParams(['code' => 'code', 'state' => $query['state']])
                 ->withCookieParams($cookies)
         );
 
-        $this->assertStringStartsWith('/?_flarum_auth=', $callback->getHeaderLine('Location'));
+        $this->assertSame(302, $callback->getStatusCode());
+        $this->assertStringStartsWith($expected, $callback->getHeaderLine('Location'));
+    }
+
+    public static function cachedReturnPaths(): array
+    {
+        return [
+            'old root fallback' => ['/', '/forum/?_flarum_auth='],
+            'invalid type' => [['/forum/d/42'], '/forum/?_flarum_auth='],
+            'auth path' => ['/forum/auth/gitlab', '/forum/?_flarum_auth='],
+            'backslash' => ['/\\example.test', '/forum/?_flarum_auth='],
+            'encoded discussion' => ['/forum/d/42-caf%C3%A9', '/forum/d/42-caf%C3%A9?_flarum_auth='],
+            'noncanonical path' => ['/forum/d/%2E/42', '/forum/?_flarum_auth='],
+            'discussion' => ['/forum/d/42', '/forum/d/42?_flarum_auth='],
+        ];
     }
 }

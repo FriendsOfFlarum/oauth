@@ -22,6 +22,7 @@ use FoF\OAuth\Errors\AuthenticationException;
 use FoF\OAuth\Errors\UnverifiedEmailInUseException;
 use FoF\OAuth\Events\LinkingToProvider;
 use FoF\OAuth\Events\OAuthLoginSuccessful;
+use FoF\OAuth\ReturnPath;
 use FoF\OAuth\Jobs\ApplyProviderAvatar;
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Contracts\Cache\Store as CacheStore;
@@ -145,11 +146,10 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
             $this->put(self::SESSION_LINKTO, (int) $linkTo, $session);
         }
 
-        // Validate and store returnTo.
-        $returnTo = $this->validateReturnTo(
-            Arr::get($queryParams, 'returnTo', ''),
-            $request
-        );
+        $requestedReturnTo = Arr::get($queryParams, 'returnTo', '');
+        $returnTo = is_string($requestedReturnTo)
+            ? $this->validateReturnTo($requestedReturnTo, $request)
+            : ReturnPath::forumHome($this->url);
         $this->put(self::SESSION_RETURN_TO, $returnTo, $session);
 
         $options = $this->getAuthorizationUrlOptions();
@@ -237,58 +237,59 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         Store $session
     ): ResponseInterface {
         $actor = RequestUtil::getActor($request);
-        $returnTo = $this->get(self::SESSION_RETURN_TO, $session) ?: '/';
-
-        // Check again: the value may have been stored by an older release, before the current rules.
-        if (!self::isSafeReturnPath($returnTo)) {
-            $returnTo = '/';
-        }
+        $returnTo = ReturnPath::resolve($this->get(self::SESSION_RETURN_TO, $session), ReturnPath::forumHome($this->url));
 
         $this->forget(self::SESSION_RETURN_TO, $session);
 
         $alreadyLinked = $this->findLink($resourceOwner) !== null;
         $suggested = false;
 
-        // Account-linking flow: an authenticated user is connecting an OAuth provider.
-        if ($this->has(self::SESSION_LINKTO, $session) && $actor->exists) {
-            $actor->assertRegistered();
+        try {
+            // Account-linking flow: an authenticated user is connecting an OAuth provider.
+            if ($this->has(self::SESSION_LINKTO, $session) && $actor->exists) {
+                $actor->assertRegistered();
 
-            $linkToId = (int) $this->get(self::SESSION_LINKTO, $session);
-            $this->forget(self::SESSION_LINKTO, $session);
+                $linkToId = (int) $this->get(self::SESSION_LINKTO, $session);
+                $this->forget(self::SESSION_LINKTO, $session);
 
-            if ($actor->id !== $linkToId || $linkToId === 0) {
-                throw new AuthenticationException('invalid_state');
-            }
-
-            $response = $this->linkAccount($actor, $resourceOwner, $returnTo);
-
-            if (!$alreadyLinked) {
-                $this->provideAvatarOnLink($actor, $resourceOwner, $token);
-            }
-        } else {
-            // Normal login / registration flow.
-            try {
-                $response = $this->response->make(
-                    $this->getProviderName(),
-                    $this->getIdentifier($resourceOwner),
-                    function (Registration $registration) use ($resourceOwner, $token, &$suggested) {
-                        $this->setSuggestions($registration, $resourceOwner, (string) $token);
-                        $suggested = true;
-                    },
-                    $returnTo
-                );
-
-                // The account was linked by its email address just now, rather than signed up. The avatar comes from
-                // avatarUrl(), not the sign-up suggestions, which may hold a placeholder meant only for new accounts.
-                if (!$alreadyLinked && $suggested && ($link = $this->findLink($resourceOwner)) !== null) {
-                    $this->provideAvatarOnLink($link->user, $resourceOwner, $token);
+                if ($actor->id !== $linkToId || $linkToId === 0) {
+                    throw new AuthenticationException('invalid_state');
                 }
-            } catch (UnverifiedEmailInUseException $e) {
-                // Nobody was logged in or linked, so there is no successful login to report.
-                $this->forget(self::SESSION_OAUTH2STATE, $session);
 
-                return $this->unverifiedEmailInUseResponse($e, $returnTo);
+                $response = $this->linkAccount($actor, $resourceOwner, $returnTo);
+
+                if (!$alreadyLinked) {
+                    $this->provideAvatarOnLink($actor, $resourceOwner, $token);
+                }
+            } else {
+                // Normal login / registration flow.
+                try {
+                    $response = $this->response->make(
+                        $this->getProviderName(),
+                        $this->getIdentifier($resourceOwner),
+                        function (Registration $registration) use ($resourceOwner, $token, &$suggested) {
+                            $this->setSuggestions($registration, $resourceOwner, (string) $token);
+                            $suggested = true;
+                        },
+                        $returnTo
+                    );
+
+                    // The account was linked by its email address just now, rather than signed up. The avatar comes from
+                    // avatarUrl(), not the sign-up suggestions, which may hold a placeholder meant only for new accounts.
+                    if (!$alreadyLinked && $suggested && ($link = $this->findLink($resourceOwner)) !== null) {
+                        $this->provideAvatarOnLink($link->user, $resourceOwner, $token);
+                    }
+                } catch (UnverifiedEmailInUseException $e) {
+                    // Nobody was logged in or linked, so there is no successful login to report.
+                    $this->forget(self::SESSION_OAUTH2STATE, $session);
+
+                    return $this->unverifiedEmailInUseResponse($e, $returnTo);
+                }
             }
+        } catch (AuthenticationException $e) {
+            $e->returnTo = $returnTo;
+
+            throw $e;
         }
 
         // Regenerate session ID after authentication to prevent session fixation.
@@ -363,7 +364,7 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
             'identifier' => $this->getIdentifier($resourceOwner),
         ])->touch();
 
-        $base = $returnTo ?: '/';
+        $base = $returnTo ?: ReturnPath::forumHome($this->url);
         $separator = str_contains($base, '?') ? '&' : '?';
 
         return new RedirectResponse($base.$separator.'_flarum_linked='.urlencode($this->getProviderName()));
@@ -375,7 +376,7 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
      */
     protected function unverifiedEmailInUseResponse(UnverifiedEmailInUseException $e, string $returnTo): RedirectResponse
     {
-        $base = $returnTo ?: '/';
+        $base = $returnTo ?: ReturnPath::forumHome($this->url);
         $separator = str_contains($base, '?') ? '&' : '?';
 
         return new RedirectResponse($base.$separator.'_fof_oauth_unverified='.urlencode($e->provider));
@@ -398,38 +399,24 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         ));
     }
 
-    /**
-     * Validate a returnTo URL.
-     *
-     * Only relative paths (starting with /) are accepted. External URLs are
-     * silently replaced with '/' to prevent open redirect attacks.
-     */
     protected function validateReturnTo(string $returnTo, ServerRequestInterface $request): string
     {
-        if (empty($returnTo)) {
-            // Fall back to the Referer header, which is same-origin in normal usage.
+        $forumHome = ReturnPath::forumHome($this->url);
+
+        if ($returnTo === '') {
             $referer = $request->getHeaderLine('Referer');
-            if (!empty($referer)) {
-                $returnTo = parse_url($referer, PHP_URL_PATH) ?? '/';
-            }
+            $returnTo = parse_url($referer, PHP_URL_PATH) ?: '';
         }
 
-        return self::isSafeReturnPath($returnTo) ? $returnTo : '/';
+        return ReturnPath::resolve($returnTo, $forumHome);
     }
 
     /**
-     * Whether a returnTo value is a path on this forum and safe to redirect to.
-     *
-     * Rejects anything that looks like an absolute URL (has a scheme or //host). Browsers read "\" as "/",
-     * so "/\host" is a //host too, and strip tab/CR/LF, so "/<TAB>/host" is as well.
+     * Check the URL syntax. Forum-specific checks also need the configured base path.
      */
     public static function isSafeReturnPath(string $returnTo): bool
     {
-        return str_starts_with($returnTo, '/')
-            && !str_starts_with($returnTo, '//')
-            && !str_contains($returnTo, '://')
-            && !str_contains($returnTo, '\\')
-            && !preg_match('/[\x00-\x1F\x7F]/', $returnTo);
+        return ReturnPath::isSafe($returnTo);
     }
 
     // -------------------------------------------------------------------------

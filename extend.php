@@ -38,6 +38,8 @@ return [
 
     new Extend\Locales(__DIR__.'/resources/locale'),
 
+    (new Extend\View())->namespace('fof-oauth', __DIR__.'/resources/views'),
+
     (new Extend\Middleware('forum'))
         ->add(Middleware\ErrorHandler::class)
         ->add(Middleware\BindRequest::class)
