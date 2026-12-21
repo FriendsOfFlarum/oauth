@@ -93,7 +93,11 @@ class AuthenticationFlowTest extends TestCase
         $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
         $sessionId = $cookies['flarum_session'];
         $cache = $this->app()->getContainer()->make(CacheStore::class);
-        $cache->forever(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId, 'pending-state');
+        $cache->forever('oauth2authorization_'.$sessionId, [
+            'state'    => 'pending-state',
+            'provider' => 'gitlab',
+            'linkTo'   => null,
+        ]);
         $cache->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$sessionId, '/settings');
 
         $response = $this->send(
@@ -127,7 +131,13 @@ class AuthenticationFlowTest extends TestCase
         $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
         $cache = $this->app()->getContainer()->make(CacheStore::class);
         $key = AbstractOAuthController::SESSION_OAUTH_DATA.'_'.$cookies['flarum_session'];
+        $authorizationKey = 'oauth2authorization_'.$cookies['flarum_session'];
         $token = new AccessToken(['access_token' => 'test']);
+        $cache->forever($authorizationKey, [
+            'state'    => 'pending-state',
+            'provider' => 'gitlab',
+            'linkTo'   => null,
+        ]);
         $cache->forever($key, [
             'token'         => $token,
             'resourceOwner' => new GitlabResourceOwner(['id' => 12345, 'email' => 'existing@machine.local'], $token),
@@ -139,6 +149,7 @@ class AuthenticationFlowTest extends TestCase
         $this->assertSame('/', $response->getHeaderLine('Location'));
         $this->assertArrayNotHasKey('flarum_remember', $this->toRequestCookies($response));
         $this->assertNull($cache->get($key));
+        $this->assertNull($cache->get($authorizationKey));
     }
 
     #[Test]
@@ -151,15 +162,19 @@ class AuthenticationFlowTest extends TestCase
         parse_str((string) parse_url($start->getHeaderLine('Location'), PHP_URL_QUERY), $query);
 
         $cache = $this->app()->getContainer()->make(CacheStore::class);
-        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$cookies['flarum_session'];
-        $cache->forever($linkKey, 3);
+        $authorizationKey = 'oauth2authorization_'.$cookies['flarum_session'];
+        $cache->forever($authorizationKey, [
+            'state'    => $query['state'],
+            'provider' => 'gitlab',
+            'linkTo'   => 3,
+        ]);
 
         $response = $this->send(
             $request->withQueryParams(['code' => 'code', 'state' => $query['state']])->withCookieParams($cookies)
         );
 
         $this->assertSame(401, $response->getStatusCode());
-        $this->assertNull($cache->get($linkKey));
+        $this->assertNull($cache->get($authorizationKey));
         $this->assertSame(0, RegistrationToken::query()->count());
     }
 
@@ -169,13 +184,23 @@ class AuthenticationFlowTest extends TestCase
         $request = $this->request('GET', '/auth/gitlab');
         $cookies = $this->toRequestCookies($this->send($request));
         $cache = $this->app()->getContainer()->make(CacheStore::class);
-        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$cookies['flarum_session'];
-        $cache->forever($linkKey, 3);
+        $authorizationKey = 'oauth2authorization_'.$cookies['flarum_session'];
+        $cache->forever($authorizationKey, [
+            'state'    => 'pending-state',
+            'provider' => 'gitlab',
+            'linkTo'   => 3,
+        ]);
 
         $response = $this->send($request->withCookieParams($cookies));
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertNull($cache->get($linkKey));
+        parse_str((string) parse_url($response->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+        $this->assertNotSame('pending-state', $query['state']);
+        $this->assertSame([
+            'state'    => $query['state'],
+            'provider' => 'gitlab',
+            'linkTo'   => null,
+        ], $cache->get($authorizationKey));
     }
 
     #[Test]
@@ -186,9 +211,12 @@ class AuthenticationFlowTest extends TestCase
         $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
         $sessionId = $cookies['flarum_session'];
         $cache = $this->app()->getContainer()->make(CacheStore::class);
-        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$sessionId;
-        $cache->forever($linkKey, 4);
-        $cache->forever(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId, 'pending-state');
+        $authorizationKey = 'oauth2authorization_'.$sessionId;
+        $cache->forever($authorizationKey, [
+            'state'    => 'pending-state',
+            'provider' => 'gitlab',
+            'linkTo'   => 4,
+        ]);
         $cache->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$sessionId, '/settings');
 
         $response = $this->send(
@@ -199,11 +227,11 @@ class AuthenticationFlowTest extends TestCase
 
         $this->assertSame(401, $response->getStatusCode());
         $this->assertStringContainsString('<a href="/settings">', (string) $response->getBody());
-        $this->assertNull($cache->get($linkKey));
+        $this->assertNull($cache->get($authorizationKey));
     }
 
     #[Test]
-    public function rejected_link_resume_clears_pending_oauth_data(): void
+    public function rejected_legacy_link_resume_clears_pending_oauth_data(): void
     {
         $this->mockGitlabProvider();
         $request = $this->request('GET', '/auth/gitlab');
@@ -224,7 +252,7 @@ class AuthenticationFlowTest extends TestCase
         $this->assertSame(401, $response->getStatusCode());
         $this->assertNull($cache->get($dataKey));
         $this->assertNull($cache->get($linkKey));
-        $this->assertNull($cache->get(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId));
+        $this->assertNull($cache->get('oauth2authorization_'.$sessionId));
         $this->assertNull($cache->get(AbstractOAuthController::SESSION_OAUTH2_PKCE_CODE.'_'.$sessionId));
     }
 

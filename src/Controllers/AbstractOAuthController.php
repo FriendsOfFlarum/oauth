@@ -43,7 +43,7 @@ use Throwable;
 abstract class AbstractOAuthController implements RequestHandlerInterface
 {
     /**
-     * Cache key for the OAuth2 state parameter.
+     * @deprecated The state is stored in the pending authorization.
      */
     public const SESSION_OAUTH2STATE = 'oauth2state';
 
@@ -53,9 +53,12 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
     public const SESSION_OAUTH2_PKCE_CODE = 'oauth2_pkce_code';
 
     /**
-     * Cache key for the user ID being linked (account-linking flow).
+     * @deprecated The account-linking user ID is stored in the pending authorization.
      */
     public const SESSION_LINKTO = 'linkTo';
+
+    protected const SESSION_AUTHORIZATION = 'oauth2authorization';
+    protected const AUTHORIZATION_ATTRIBUTE = 'fof-oauth.authorization';
 
     /**
      * Cache key for the validated returnTo URL.
@@ -109,11 +112,15 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
             return $this->initiateAuthorization($provider, $session, $request);
         }
 
+        $request = $request->withAttribute(
+            self::AUTHORIZATION_ATTRIBUTE,
+            $this->get(self::SESSION_AUTHORIZATION, $session)
+        );
         $this->validateState($session, $request);
 
         $blocked = $this->blockedCompletion(
             RequestUtil::getActor($request),
-            $this->get(self::SESSION_LINKTO, $session),
+            Arr::get($request->getAttribute(self::AUTHORIZATION_ATTRIBUTE), 'linkTo'),
             $session
         );
         if ($blocked !== null) {
@@ -158,12 +165,9 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
 
                 throw $exception;
             }
-
-            $this->put(self::SESSION_LINKTO, $actor->id, $session);
         } elseif ($actor->exists) {
             return new RedirectResponse($returnTo);
         } else {
-            $this->forget(self::SESSION_LINKTO, $session);
             $this->putForever(self::SESSION_OAUTH2PROVIDER, $this->getProviderName(), $session);
         }
 
@@ -184,8 +188,11 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
 
         $authUrl = $provider->getAuthorizationUrl($options);
 
-        // Always store state.
-        $this->put(self::SESSION_OAUTH2STATE, $provider->getState(), $session);
+        $this->put(self::SESSION_AUTHORIZATION, [
+            'state'    => $provider->getState(),
+            'provider' => $this->getProviderName(),
+            'linkTo'   => $linkTo ? $actor->id : null,
+        ], $session);
 
         // Store the PKCE code verifier if we generated one.
         $pkceCode = $provider->getPkceCode();
@@ -218,6 +225,18 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         $resourceOwner = Arr::get($data, 'resourceOwner');
 
         if ($token instanceof AccessTokenInterface && $resourceOwner instanceof ResourceOwnerInterface) {
+            // A legacy link intent cannot be matched to the saved provider response.
+            if ($this->get(self::SESSION_LINKTO, $session) !== null) {
+                $this->forget(self::SESSION_LINKTO, $session);
+                $this->forget(self::SESSION_AUTHORIZATION, $session);
+                $this->forget(self::SESSION_OAUTH2_PKCE_CODE, $session);
+                $this->forget(self::SESSION_OAUTH_DATA, $session);
+                $exception = new AuthenticationException('invalid_state');
+                $exception->returnTo = $this->consumeReturnTo($session);
+
+                throw $exception;
+            }
+
             return $this->handleOAuthResponse($request, $token, $resourceOwner, $session);
         }
 
@@ -230,17 +249,21 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
     }
 
     /**
-     * Validate the OAuth2 state parameter to prevent CSRF.
+     * Validate the pending authorization loaded into the request by handle().
      */
     protected function validateState(Store $session, ServerRequestInterface $request): void
     {
         $returnedState = Arr::get($request->getQueryParams(), 'state');
-        $savedState = $this->get(self::SESSION_OAUTH2STATE, $session);
+        $authorization = $request->getAttribute(self::AUTHORIZATION_ATTRIBUTE);
+        $savedState = Arr::get($authorization, 'state');
 
-        $this->forget(self::SESSION_OAUTH2STATE, $session);
-
-        if (!$returnedState || !$savedState || !hash_equals($savedState, $returnedState)) {
-            throw new \FoF\OAuth\Errors\AuthenticationException('invalid_state');
+        if (!is_string($returnedState) || $returnedState === ''
+            || !is_string($savedState) || $savedState === ''
+            || Arr::get($authorization, 'provider') !== $this->getProviderName()
+            || !hash_equals($savedState, $returnedState)
+            || !$this->forget(self::SESSION_AUTHORIZATION, $session)
+        ) {
+            throw new AuthenticationException('invalid_state');
         }
     }
 
@@ -251,8 +274,9 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         Store $session
     ): ResponseInterface {
         $actor = RequestUtil::getActor($request);
-        $linkToId = $this->get(self::SESSION_LINKTO, $session);
-        $blocked = $this->blockedCompletion($actor, $linkToId, $session);
+        $authorization = $request->getAttribute(self::AUTHORIZATION_ATTRIBUTE);
+        $linkToId = Arr::get($authorization, 'linkTo');
+        $blocked = $this->blockedCompletion($actor, $linkToId, $session, $authorization === null);
         if ($blocked !== null) {
             return $blocked;
         }
@@ -263,7 +287,6 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
 
         try {
             if ($linkToId !== null) {
-                $this->forget(self::SESSION_LINKTO, $session);
                 $response = $this->linkAccount($actor, $resourceOwner, $returnTo);
 
                 if (!$alreadyLinked) {
@@ -290,9 +313,6 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
                         $this->provideAvatarOnLink($link->user, $resourceOwner, $token);
                     }
                 } catch (UnverifiedEmailInUseException $e) {
-                    // Nobody was logged in or linked, so there is no successful login to report.
-                    $this->forget(self::SESSION_OAUTH2STATE, $session);
-
                     return $this->unverifiedEmailInUseResponse($e, $returnTo);
                 }
             }
@@ -306,25 +326,30 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         $session->regenerate(true);
 
         $this->dispatchSuccessEvent($token, $resourceOwner, $actor);
-        $this->forget(self::SESSION_OAUTH2STATE, $session);
 
         return $response;
     }
 
-    private function blockedCompletion(User $actor, mixed $linkToId, Store $session): ?RedirectResponse
-    {
+    private function blockedCompletion(
+        User $actor,
+        mixed $linkToId,
+        Store $session,
+        bool $isResuming = false
+    ): ?RedirectResponse {
         $isLinking = $linkToId !== null;
         if ($isLinking ? $actor->exists && $actor->id === (int) $linkToId : !$actor->exists) {
             return null;
         }
 
-        $this->forget(self::SESSION_OAUTH2STATE, $session);
+        if ($isResuming) {
+            $this->forget(self::SESSION_AUTHORIZATION, $session);
+        }
+
         $this->forget(self::SESSION_OAUTH2_PKCE_CODE, $session);
         $this->forget(self::SESSION_OAUTH_DATA, $session);
         $returnTo = $this->consumeReturnTo($session);
 
         if ($isLinking) {
-            $this->forget(self::SESSION_LINKTO, $session);
             $exception = new AuthenticationException('invalid_state');
             $exception->returnTo = $returnTo;
 
