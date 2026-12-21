@@ -47,6 +47,19 @@ class ReturnToRedirectTest extends TestCase
     }
 
     #[Test]
+    public function signed_in_member_uses_the_forum_home_when_the_return_path_is_invalid(): void
+    {
+        $this->config('url', 'http://localhost/forum');
+        $response = $this->send($this->requestAsUser(
+            $this->request('GET', '/forum/auth/gitlab')->withQueryParams(['returnTo' => '/outside']),
+            $this->normalUser()['id']
+        ));
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/forum/', $response->getHeaderLine('Location'));
+    }
+
+    #[Test]
     #[DataProvider('forumReturnPaths')]
     public function registration_redirect_uses_a_valid_forum_path(string|array|null $returnTo, ?string $referer, string $expected): void
     {
