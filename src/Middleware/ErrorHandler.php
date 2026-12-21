@@ -17,6 +17,7 @@ use Flarum\Http\UrlGenerator;
 use Flarum\Locale\TranslatorInterface;
 use FoF\OAuth\Controllers\AbstractOAuthController;
 use FoF\OAuth\Errors\AuthenticationException;
+use FoF\OAuth\ReturnPath;
 use Illuminate\Contracts\Cache\Store as CacheStore;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\View\Factory as ViewFactory;
@@ -52,11 +53,14 @@ class ErrorHandler implements MiddlewareInterface
         } catch (AuthenticationException $exception) {
             $this->report($exception);
 
-            $returnTo = $this->resolveReturnTo($request);
+            $returnTo = $exception->returnTo === null
+                ? $this->resolveReturnTo($request)
+                : ReturnPath::resolve($exception->returnTo, ReturnPath::forumHome($this->url));
 
-            $view = $this->view->make('flarum.forum::error.default')
+            $view = $this->view->make('fof-oauth::error')
                 ->with('message', $this->getMessage($exception))
-                ->with('returnUrl', $returnTo);
+                ->with('returnUrl', $returnTo)
+                ->with('backLabel', $this->translator->trans('fof-oauth.forum.error.back_button'));
 
             return new HtmlResponse($view->render(), 401);
         }
@@ -71,15 +75,11 @@ class ErrorHandler implements MiddlewareInterface
         /** @var \Illuminate\Session\Store|null $session */
         $session = $request->getAttribute('session');
 
-        if ($session) {
-            $cacheKey = AbstractOAuthController::SESSION_RETURN_TO.'_'.$session->getId();
-            $returnTo = $this->cache->get($cacheKey);
-            if (is_string($returnTo) && AbstractOAuthController::isSafeReturnPath($returnTo)) {
-                return $returnTo;
-            }
-        }
+        $returnTo = $session
+            ? $this->cache->get(AbstractOAuthController::SESSION_RETURN_TO.'_'.$session->getId())
+            : null;
 
-        return $this->url->to('forum')->base();
+        return ReturnPath::resolve($returnTo, ReturnPath::forumHome($this->url));
     }
 
     protected function getMessage(AuthenticationException $exception): string
