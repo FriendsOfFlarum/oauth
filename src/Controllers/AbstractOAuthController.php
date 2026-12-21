@@ -271,6 +271,7 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
                 }
             } else {
                 $this->putForever(self::SESSION_OAUTH2PROVIDER, $this->getProviderName(), $session);
+
                 // Normal login / registration flow.
                 try {
                     $response = $this->response->make(
