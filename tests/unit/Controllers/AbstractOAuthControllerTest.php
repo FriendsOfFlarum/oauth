@@ -170,6 +170,7 @@ class AbstractOAuthControllerTest extends TestCase
         $this->session->shouldReceive('getId')->andReturn('session-id');
 
         $this->expectException(AuthenticationException::class);
+
         try {
             $this->controller($cache)->validateAuthorization($this->session, 'test-state', $authorization);
         } finally {
