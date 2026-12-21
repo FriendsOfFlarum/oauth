@@ -17,6 +17,8 @@ use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\LoginProvider;
 use Flarum\User\RegistrationToken;
+use FoF\OAuth\Controllers\AbstractOAuthController;
+use Illuminate\Contracts\Cache\Store as CacheStore;
 use League\OAuth2\Client\Token\AccessToken;
 use Omines\OAuth2\Client\Provider\Gitlab;
 use Omines\OAuth2\Client\Provider\GitlabResourceOwner;
@@ -61,6 +63,169 @@ class AuthenticationFlowTest extends TestCase
         $this->setting('fof-oauth.gitlab.client_id', 'test');
         $this->setting('fof-oauth.gitlab.client_secret', 'test');
         $this->setting('fof-oauth.gitlab', 1);
+    }
+
+    #[Test]
+    public function signed_in_member_returns_to_the_forum_before_provider_authorization(): void
+    {
+        $request = $this->requestAsUser($this->request('GET', '/'), 3);
+        $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
+        $key = AbstractOAuthController::SESSION_OAUTH2PROVIDER.'_'.$cookies['flarum_session'];
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $cache->forever($key, 'github');
+
+        $response = $this->send(
+            $this->request('GET', '/auth/gitlab')
+                ->withQueryParams(['returnTo' => '/settings'])
+                ->withCookieParams($cookies)
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/settings', $response->getHeaderLine('Location'));
+        $this->assertSame('github', $cache->get($key));
+    }
+
+    #[Test]
+    public function signed_in_member_does_not_receive_a_new_login_on_callback(): void
+    {
+        $this->mockGitlabProvider();
+        $request = $this->requestAsUser($this->request('GET', '/'), 3);
+        $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
+        $sessionId = $cookies['flarum_session'];
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $cache->forever(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId, 'pending-state');
+        $cache->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$sessionId, '/settings');
+
+        $response = $this->send(
+            $this->request('GET', '/auth/gitlab')
+                ->withQueryParams(['code' => 'code', 'state' => 'pending-state'])
+                ->withCookieParams($cookies)
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/settings', $response->getHeaderLine('Location'));
+        $this->assertArrayNotHasKey('flarum_remember', $this->toRequestCookies($response));
+    }
+
+    #[Test]
+    public function guest_cannot_start_account_linking(): void
+    {
+        $response = $this->send($this->request('GET', '/auth/gitlab')->withQueryParams([
+            'linkTo'   => 3,
+            'returnTo' => '/settings',
+        ]));
+
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertStringContainsString('<a href="/settings">', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function signed_in_member_does_not_receive_a_new_login_on_resume(): void
+    {
+        $this->mockGitlabProvider();
+        $request = $this->requestAsUser($this->request('GET', '/'), 3);
+        $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $key = AbstractOAuthController::SESSION_OAUTH_DATA.'_'.$cookies['flarum_session'];
+        $token = new AccessToken(['access_token' => 'test']);
+        $cache->forever($key, [
+            'token'         => $token,
+            'resourceOwner' => new GitlabResourceOwner(['id' => 12345, 'email' => 'existing@machine.local'], $token),
+        ]);
+
+        $response = $this->send($this->request('GET', '/auth/gitlab')->withCookieParams($cookies));
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/', $response->getHeaderLine('Location'));
+        $this->assertArrayNotHasKey('flarum_remember', $this->toRequestCookies($response));
+        $this->assertNull($cache->get($key));
+    }
+
+    #[Test]
+    public function guest_cannot_complete_a_pending_account_link(): void
+    {
+        $this->mockGitlabProvider();
+        $request = $this->request('GET', '/auth/gitlab');
+        $start = $this->send($request);
+        $cookies = $this->toRequestCookies($start);
+        parse_str((string) parse_url($start->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$cookies['flarum_session'];
+        $cache->forever($linkKey, 3);
+
+        $response = $this->send(
+            $request->withQueryParams(['code' => 'code', 'state' => $query['state']])->withCookieParams($cookies)
+        );
+
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertNull($cache->get($linkKey));
+        $this->assertSame(0, RegistrationToken::query()->count());
+    }
+
+    #[Test]
+    public function guest_sign_in_clears_a_previous_link_intent(): void
+    {
+        $request = $this->request('GET', '/auth/gitlab');
+        $cookies = $this->toRequestCookies($this->send($request));
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$cookies['flarum_session'];
+        $cache->forever($linkKey, 3);
+
+        $response = $this->send($request->withCookieParams($cookies));
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertNull($cache->get($linkKey));
+    }
+
+    #[Test]
+    public function callback_rejects_a_link_for_a_different_member(): void
+    {
+        $this->mockGitlabProvider();
+        $request = $this->requestAsUser($this->request('GET', '/'), 3);
+        $cookies = array_merge($request->getCookieParams(), $this->toRequestCookies($this->send($request)));
+        $sessionId = $cookies['flarum_session'];
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$sessionId;
+        $cache->forever($linkKey, 4);
+        $cache->forever(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId, 'pending-state');
+        $cache->forever(AbstractOAuthController::SESSION_RETURN_TO.'_'.$sessionId, '/settings');
+
+        $response = $this->send(
+            $this->request('GET', '/auth/gitlab')
+                ->withQueryParams(['code' => 'code', 'state' => 'pending-state'])
+                ->withCookieParams($cookies)
+        );
+
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertStringContainsString('<a href="/settings">', (string) $response->getBody());
+        $this->assertNull($cache->get($linkKey));
+    }
+
+    #[Test]
+    public function rejected_link_resume_clears_pending_oauth_data(): void
+    {
+        $this->mockGitlabProvider();
+        $request = $this->request('GET', '/auth/gitlab');
+        $cookies = $this->toRequestCookies($this->send($request));
+        $sessionId = $cookies['flarum_session'];
+        $cache = $this->app()->getContainer()->make(CacheStore::class);
+        $linkKey = AbstractOAuthController::SESSION_LINKTO.'_'.$sessionId;
+        $dataKey = AbstractOAuthController::SESSION_OAUTH_DATA.'_'.$sessionId;
+        $token = new AccessToken(['access_token' => 'test']);
+        $cache->forever($linkKey, 3);
+        $cache->forever($dataKey, [
+            'token'         => $token,
+            'resourceOwner' => new GitlabResourceOwner(['id' => 99999, 'email' => 'newcomer@machine.local'], $token),
+        ]);
+
+        $response = $this->send($request->withCookieParams($cookies));
+
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertNull($cache->get($dataKey));
+        $this->assertNull($cache->get($linkKey));
+        $this->assertNull($cache->get(AbstractOAuthController::SESSION_OAUTH2STATE.'_'.$sessionId));
+        $this->assertNull($cache->get(AbstractOAuthController::SESSION_OAUTH2_PKCE_CODE.'_'.$sessionId));
     }
 
     // -------------------------------------------------------------------------
@@ -242,7 +407,7 @@ class AuthenticationFlowTest extends TestCase
         ];
     }
 
-    private function mockGitlabProvider(int $id, string $email): void
+    private function mockGitlabProvider(?int $id = null, string $email = ''): void
     {
         $container = $this->app()->getContainer();
 
@@ -257,16 +422,21 @@ class AuthenticationFlowTest extends TestCase
             ->onlyMethods(['getAccessToken', 'getResourceOwner'])
             ->getMock();
 
-        $accessToken = new AccessToken(['access_token' => 'tok', 'expires' => time() + 3600]);
-        $mockLeague->method('getAccessToken')->willReturn($accessToken);
-        $mockLeague->method('getResourceOwner')->willReturn(
-            new GitlabResourceOwner([
-                'id'           => $id,
-                'email'        => $email,
-                'username'     => 'testuser',
-                'confirmed_at' => '2026-01-01T00:00:00Z',
-            ], $accessToken)
-        );
+        if ($id === null) {
+            $mockLeague->expects($this->never())->method('getAccessToken');
+            $mockLeague->expects($this->never())->method('getResourceOwner');
+        } else {
+            $accessToken = new AccessToken(['access_token' => 'tok', 'expires' => time() + 3600]);
+            $mockLeague->method('getAccessToken')->willReturn($accessToken);
+            $mockLeague->method('getResourceOwner')->willReturn(
+                new GitlabResourceOwner([
+                    'id'           => $id,
+                    'email'        => $email,
+                    'username'     => 'testuser',
+                    'confirmed_at' => '2026-01-01T00:00:00Z',
+                ], $accessToken)
+            );
+        }
 
         $mockFofProvider = $this->getMockBuilder(\FoF\OAuth\Providers\GitLab::class)
             ->setConstructorArgs(['settings' => $container->make(SettingsRepositoryInterface::class)])

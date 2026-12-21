@@ -97,8 +97,6 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         /** @var Store $session */
         $session = $request->getAttribute('session');
 
-        $this->putForever(self::SESSION_OAUTH2PROVIDER, $this->getProviderName(), $session);
-
         // Fast-track: resume a previously saved OAuth response (e.g. after 2FA).
         if ($this->get(self::SESSION_OAUTH_DATA, $session) !== null && $this->isFastTrack($session)) {
             $result = $this->fastTrack($session, $request);
@@ -112,6 +110,15 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         }
 
         $this->validateState($session, $request);
+
+        $blocked = $this->blockedCompletion(
+            RequestUtil::getActor($request),
+            $this->get(self::SESSION_LINKTO, $session),
+            $session
+        );
+        if ($blocked !== null) {
+            return $blocked;
+        }
 
         // Restore the PKCE code verifier before exchanging the code.
         $pkceCode = $this->get(self::SESSION_OAUTH2_PKCE_CODE, $session);
@@ -130,10 +137,6 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         return $this->handleOAuthResponse($request, $token, $resourceOwner, $session);
     }
 
-    /**
-     * Initiate the OAuth authorization redirect.
-     * Stores state, PKCE verifier, linkTo, and returnTo in the session cache.
-     */
     protected function initiateAuthorization(
         AbstractProvider $provider,
         Store $session,
@@ -141,15 +144,29 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
     ): RedirectResponse {
         $queryParams = $request->getQueryParams();
 
-        // Store linkTo (account-linking flow) if present.
-        if ($linkTo = Arr::get($queryParams, 'linkTo')) {
-            $this->put(self::SESSION_LINKTO, (int) $linkTo, $session);
-        }
-
         $requestedReturnTo = Arr::get($queryParams, 'returnTo', '');
         $returnTo = is_string($requestedReturnTo)
             ? $this->validateReturnTo($requestedReturnTo, $request)
             : ReturnPath::forumHome($this->url);
+
+        $actor = RequestUtil::getActor($request);
+        $linkTo = Arr::get($queryParams, 'linkTo');
+        if ($linkTo) {
+            if (!$actor->exists || $actor->id !== filter_var($linkTo, FILTER_VALIDATE_INT)) {
+                $exception = new AuthenticationException('invalid_state');
+                $exception->returnTo = $returnTo;
+
+                throw $exception;
+            }
+
+            $this->put(self::SESSION_LINKTO, $actor->id, $session);
+        } elseif ($actor->exists) {
+            return new RedirectResponse($returnTo);
+        } else {
+            $this->forget(self::SESSION_LINKTO, $session);
+            $this->putForever(self::SESSION_OAUTH2PROVIDER, $this->getProviderName(), $session);
+        }
+
         $this->put(self::SESSION_RETURN_TO, $returnTo, $session);
 
         $options = $this->getAuthorizationUrlOptions();
@@ -227,9 +244,6 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         }
     }
 
-    /**
-     * Handle the post-exchange OAuth response: link account or begin registration.
-     */
     protected function handleOAuthResponse(
         ServerRequestInterface $request,
         AccessTokenInterface $token,
@@ -237,31 +251,26 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         Store $session
     ): ResponseInterface {
         $actor = RequestUtil::getActor($request);
-        $returnTo = ReturnPath::resolve($this->get(self::SESSION_RETURN_TO, $session), ReturnPath::forumHome($this->url));
+        $linkToId = $this->get(self::SESSION_LINKTO, $session);
+        $blocked = $this->blockedCompletion($actor, $linkToId, $session);
+        if ($blocked !== null) {
+            return $blocked;
+        }
 
-        $this->forget(self::SESSION_RETURN_TO, $session);
-
+        $returnTo = $this->consumeReturnTo($session);
         $alreadyLinked = $this->findLink($resourceOwner) !== null;
         $suggested = false;
 
         try {
-            // Account-linking flow: an authenticated user is connecting an OAuth provider.
-            if ($this->has(self::SESSION_LINKTO, $session) && $actor->exists) {
-                $actor->assertRegistered();
-
-                $linkToId = (int) $this->get(self::SESSION_LINKTO, $session);
+            if ($linkToId !== null) {
                 $this->forget(self::SESSION_LINKTO, $session);
-
-                if ($actor->id !== $linkToId || $linkToId === 0) {
-                    throw new AuthenticationException('invalid_state');
-                }
-
                 $response = $this->linkAccount($actor, $resourceOwner, $returnTo);
 
                 if (!$alreadyLinked) {
                     $this->provideAvatarOnLink($actor, $resourceOwner, $token);
                 }
             } else {
+                $this->putForever(self::SESSION_OAUTH2PROVIDER, $this->getProviderName(), $session);
                 // Normal login / registration flow.
                 try {
                     $response = $this->response->make(
@@ -299,6 +308,37 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         $this->forget(self::SESSION_OAUTH2STATE, $session);
 
         return $response;
+    }
+
+    private function blockedCompletion(User $actor, mixed $linkToId, Store $session): ?RedirectResponse
+    {
+        $isLinking = $linkToId !== null;
+        if ($isLinking ? $actor->exists && $actor->id === (int) $linkToId : !$actor->exists) {
+            return null;
+        }
+
+        $this->forget(self::SESSION_OAUTH2STATE, $session);
+        $this->forget(self::SESSION_OAUTH2_PKCE_CODE, $session);
+        $this->forget(self::SESSION_OAUTH_DATA, $session);
+        $returnTo = $this->consumeReturnTo($session);
+
+        if ($isLinking) {
+            $this->forget(self::SESSION_LINKTO, $session);
+            $exception = new AuthenticationException('invalid_state');
+            $exception->returnTo = $returnTo;
+
+            throw $exception;
+        }
+
+        return new RedirectResponse($returnTo);
+    }
+
+    private function consumeReturnTo(Store $session): string
+    {
+        $returnTo = $this->get(self::SESSION_RETURN_TO, $session);
+        $this->forget(self::SESSION_RETURN_TO, $session);
+
+        return ReturnPath::resolve($returnTo, ReturnPath::forumHome($this->url));
     }
 
     protected function findLink(ResourceOwnerInterface $resourceOwner): ?LoginProvider

@@ -103,31 +103,15 @@ class AccountLinkingTest extends TestCase
     #[Test]
     public function link_fails_when_linkTo_user_id_does_not_match_actor(): void
     {
-        $this->mockGitlabProvider(77777, 'usera@machine.local');
-
-        // User 3 tries to link as user 4 — mismatch.
-        $initRequest = $this->requestAsUser(
+        $request = $this->requestAsUser(
             $this->request('GET', '/auth/gitlab')->withQueryParams(['linkTo' => 4, 'returnTo' => '/settings']),
             3
         );
 
-        $init = $this->send($initRequest);
-        $this->assertEquals(302, $init->getStatusCode());
+        $response = $this->send($request);
 
-        $location = $init->getHeaderLine('Location');
-        parse_str(parse_url($location, PHP_URL_QUERY) ?? '', $qs);
-
-        $callbackCookies = array_merge($initRequest->getCookieParams(), $this->toRequestCookies($init));
-        $callback = $this->send(
-            $this->request('GET', '/auth/gitlab')
-                ->withQueryParams(['code' => 'code:abc', 'state' => $qs['state']])
-                ->withCookieParams($callbackCookies)
-                ->withAttribute('bypassCsrfToken', true)
-        );
-
-        // Expect an error response (401) due to user mismatch.
-        $this->assertEquals(401, $callback->getStatusCode());
-        $this->assertStringContainsString('<a href="/settings">', (string) $callback->getBody());
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertStringContainsString('<a href="/settings">', (string) $response->getBody());
     }
 
     // -------------------------------------------------------------------------
