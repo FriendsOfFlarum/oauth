@@ -78,17 +78,17 @@ class ReturnToRedirectTest extends TestCase
     public static function forumReturnPaths(): array
     {
         return [
-            'missing' => [null, null, '/forum/?_flarum_auth='],
-            'auth path' => ['/forum/auth/gitlab', null, '/forum/?_flarum_auth='],
-            'auth referer' => [null, 'http://localhost/forum/auth/gitlab', '/forum/?_flarum_auth='],
+            'missing'               => [null, null, '/forum/?_flarum_auth='],
+            'auth path'             => ['/forum/auth/gitlab', null, '/forum/?_flarum_auth='],
+            'auth referer'          => [null, 'http://localhost/forum/auth/gitlab', '/forum/?_flarum_auth='],
             'unexpected query type' => [['/forum/d/42'], null, '/forum/?_flarum_auth='],
-            'invalid UTF-8' => ["/forum/d/\xFF", null, '/forum/?_flarum_auth='],
-            'sibling path' => ['/forum-help', null, '/forum/?_flarum_auth='],
-            'encoded discussion' => ['/forum/d/42-caf%C3%A9', null, '/forum/d/42-caf%C3%A9?_flarum_auth='],
-            'noncanonical path' => ['/forum/d/%2E/42', null, '/forum/?_flarum_auth='],
+            'invalid UTF-8'         => ["/forum/d/\xFF", null, '/forum/?_flarum_auth='],
+            'sibling path'          => ['/forum-help', null, '/forum/?_flarum_auth='],
+            'encoded discussion'    => ['/forum/d/42-caf%C3%A9', null, '/forum/d/42-caf%C3%A9?_flarum_auth='],
+            'noncanonical path'     => ['/forum/d/%2E/42', null, '/forum/?_flarum_auth='],
             'forum base with query' => ['/forum?sort=latest', null, '/forum?sort=latest&_flarum_auth='],
             'discussion with query' => ['/forum/d/42?page=2', null, '/forum/d/42?page=2&_flarum_auth='],
-            'discussion referer' => [null, 'http://localhost/forum/d/42', '/forum/d/42?_flarum_auth='],
+            'discussion referer'    => [null, 'http://localhost/forum/d/42', '/forum/d/42?_flarum_auth='],
         ];
     }
 
@@ -140,13 +140,13 @@ class ReturnToRedirectTest extends TestCase
     public static function cachedReturnPaths(): array
     {
         return [
-            'old root fallback' => ['/', '/forum/?_flarum_auth='],
-            'invalid type' => [['/forum/d/42'], '/forum/?_flarum_auth='],
-            'auth path' => ['/forum/auth/gitlab', '/forum/?_flarum_auth='],
-            'backslash' => ['/\\example.test', '/forum/?_flarum_auth='],
+            'old root fallback'  => ['/', '/forum/?_flarum_auth='],
+            'invalid type'       => [['/forum/d/42'], '/forum/?_flarum_auth='],
+            'auth path'          => ['/forum/auth/gitlab', '/forum/?_flarum_auth='],
+            'backslash'          => ['/\\example.test', '/forum/?_flarum_auth='],
             'encoded discussion' => ['/forum/d/42-caf%C3%A9', '/forum/d/42-caf%C3%A9?_flarum_auth='],
-            'noncanonical path' => ['/forum/d/%2E/42', '/forum/?_flarum_auth='],
-            'discussion' => ['/forum/d/42', '/forum/d/42?_flarum_auth='],
+            'noncanonical path'  => ['/forum/d/%2E/42', '/forum/?_flarum_auth='],
+            'discussion'         => ['/forum/d/42', '/forum/d/42?_flarum_auth='],
         ];
     }
 }

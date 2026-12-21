@@ -109,8 +109,8 @@ class ErrorHandlingTest extends TestCase
     public static function signupReturnPaths(): array
     {
         return [
-            'discussion' => ['/forum/d/1-some-discussion', '/forum/d/1-some-discussion'],
-            'auth return path' => ['/forum/auth/gitlab', '/forum/'],
+            'discussion'          => ['/forum/d/1-some-discussion', '/forum/d/1-some-discussion'],
+            'auth return path'    => ['/forum/auth/gitlab', '/forum/'],
             'missing return path' => ['', '/forum/'],
         ];
     }
@@ -141,10 +141,10 @@ class ErrorHandlingTest extends TestCase
     public static function cachedReturnPaths(): array
     {
         return [
-            'discussion' => ['/forum/d/42', '/forum/d/42'],
-            'auth route' => ['/forum/auth/gitlab', '/forum/'],
+            'discussion'        => ['/forum/d/42', '/forum/d/42'],
+            'auth route'        => ['/forum/auth/gitlab', '/forum/'],
             'old root fallback' => ['/', '/forum/'],
-            'escaped query' => ['/forum/d/42?q="A&B"', '/forum/d/42?q=&quot;A&amp;B&quot;'],
+            'escaped query'     => ['/forum/d/42?q="A&B"', '/forum/d/42?q=&quot;A&amp;B&quot;'],
         ];
     }
 }
