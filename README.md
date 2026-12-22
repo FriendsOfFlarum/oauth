@@ -77,6 +77,7 @@ composer require fof/oauth
 
 ```sh
 composer update fof/oauth
+php flarum migrate
 php flarum cache:clear
 ```
 
@@ -213,6 +214,91 @@ What to check depends on the provider:
 - **Providers with no verification signal:** keep the default `null`, and only ever call `suggestEmail()`.
 
 The bundled providers in `src/Providers` are working examples of each case.
+
+### Native app sign-in
+
+A provider can let the forum's own mobile or desktop apps sign members in, for forums that have such an app. No bundled provider does. The app signs in with the provider itself, in the device's browser, as a client of its own at the provider. It then exchanges the ID token it got for a forum token:
+
+```
+POST /api/fof/oauth/{provider}/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&subject_token=<ID token>
+&subject_token_type=urn:ietf:params:oauth:token-type:id_token
+```
+
+```json
+{
+  "access_token": "<forum token>",
+  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+  "token_type": "Token",
+  "user_id": "123",
+  "token_id": "456"
+}
+```
+
+The app sends `Authorization: Token <access_token>` with its API requests, and `DELETE /api/access-tokens/<token_id>` signs it out. It's an ordinary session token: it shows under **Sessions** in the member's security settings, and lasts as long as the forum's "remember me" sessions.
+
+Accounts are matched by linked account, then by email address, which both the provider and the forum must have verified. This doesn't use core's `ResponseFactory`, so an extension that overrides `findUserToLink()` to restrict linking on the website has to refuse here too (see below). Errors are JSON with an `error` member:
+
+| `error` | Status | Meaning |
+|---|---|---|
+| `registration_required` | 400 | Nobody has this account yet. `username` and `email` hold suggestions. Send the same request again with a `username` to sign up. |
+| `email_unverified` | 400 | An account uses this email address, but the provider or the forum hasn't verified it. The member can log in on the website and link the provider there. |
+| `invalid_email` | 400 | A new member's ID token has no email address. |
+| `registration_closed` | 403 | The person has no account, and sign-up is closed. |
+| `invalid_request` | 400 | The ID token isn't valid, was issued more than a few minutes ago, or has signed someone in already. |
+| `access_denied` | 400 | The provider refused the person. |
+| `too_many_attempts` | 429 | Too many wrong answers to another extension's check, such as a two-factor code. |
+| `unsupported_grant_type` | 400 | `grant_type` isn't the one above. |
+| `temporarily_unavailable` | 503 | The provider's signing keys couldn't be fetched, or are being fetched. Try again after a few seconds. |
+
+Other extensions can add errors of their own. A username the forum doesn't accept, too many invalid ID tokens (429) and maintenance mode (503) give Flarum's usual JSON:API errors instead.
+
+ID tokens must be signed with RS256.
+
+#### Supporting it in a provider
+
+Implement `FoF\OAuth\NativeSignIn\SupportsNativeSignIn`:
+
+```php
+use FoF\OAuth\NativeSignIn\NativeApp;
+use FoF\OAuth\NativeSignIn\SupportsNativeSignIn;
+use FoF\OAuth\Provider;
+use League\OAuth2\Client\Provider\ResourceOwnerInterface;
+
+class MyProvider extends Provider implements SupportsNativeSignIn
+{
+    // ...
+
+    public function nativeApp(): ?NativeApp
+    {
+        $clientId = $this->getSetting('app_client_id');
+
+        // null switches it off: the endpoint then returns 404.
+        return $clientId === '' ? null : new NativeApp(
+            issuer: 'https://id.example.com',
+            jwksUri: 'https://id.example.com/jwks',
+            clientIds: [$clientId]
+        );
+    }
+
+    public function nativeResourceOwner(array $claims): ResourceOwnerInterface
+    {
+        // Its getId() must match what the website's sign-in gives.
+        return new MyResourceOwner($claims);
+    }
+}
+```
+
+- **Only list your own apps' client IDs.** Whoever runs a listed client can sign in to the forum as any member who uses it.
+- **Email addresses** are trusted only if the ID token has `email_verified: true`, whatever `suggestions()` does.
+- **Signing everyone out of the app:** `resolve(FoF\OAuth\NativeSignIn\NativeTokens::class)->revoke('my-provider')`. Returning `null` from `nativeApp()` only stops new sign-ins.
+
+#### Checking native sign-ins in an extension
+
+`OAuthLoginSuccessful` isn't dispatched for these sign-ins, as there's no browser session. **An extension that uses it to add a step to signing in, such as a second factor, has to handle native sign-in as well**, or the app skips that step. Listen for `FoF\OAuth\Events\SigningInFromNativeApp`, which comes before anything is changed, and throw a `FoF\OAuth\NativeSignIn\NativeSignInException` to refuse. When the app sent a wrong code, set its `failedAttempt`: 5 within 10 minutes block that person's sign-ins from the app until the 10 minutes are over. `FoF\OAuth\Events\NativeSignInSuccessful` comes afterwards.
 
 ### Links
 
