@@ -84,6 +84,8 @@ The following events are dispatched and available for listeners:
 | `FoF\OAuth\Events\LinkingToProvider` | Immediately before a provider is linked to an authenticated user's account. |
 | `FoF\OAuth\Events\UnlinkingFromProvider` | When a user removes a provider link. |
 | `FoF\OAuth\Events\SettingSuggestions` | During the `setSuggestions` step; allows modifying the `Registration` object. |
+| `FoF\OAuth\Events\SigningInFromNativeApp` | Before someone is signed in from a native app. Throw a `NativeSignInException` to refuse. `$user` is `null` for a new member. |
+| `FoF\OAuth\Events\NativeSignInSuccessful` | After someone was signed in from a native app. |
 
 ### 9. Translation keys
 
@@ -141,6 +143,12 @@ public function label(): ?string
 ```
 
 The provider list is cached for every language, so return the admin's text, not a translation. The cache is cleared when a `fof-oauth.*` setting is saved: keep the label in a `fof-oauth.<name>.*` setting, like the fields from `fields()`.
+
+### 13. Sign-in from native apps (new)
+
+Providers can let the forum's own mobile apps sign members in, by implementing `FoF\OAuth\NativeSignIn\SupportsNativeSignIn`. Nothing changes for providers that don't. Extensions that listen for `OAuthLoginSuccessful` to add a step to signing in should also listen for `SigningInFromNativeApp`. See [Native app sign-in](README.md#native-app-sign-in).
+
+This adds two database tables, so run `php flarum migrate` after updating.
 
 ---
 

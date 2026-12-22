@@ -49,6 +49,16 @@ return [
         ->add(Middleware\BindRequest::class)
         ->add(Middleware\RestrictPasswordReset::class),
 
+    // For native apps, which have no session to protect.
+    (new Extend\Routes('api'))
+        ->post('/fof/oauth/{provider}/token', 'fof-oauth.native-token', Controllers\NativeTokenController::class),
+
+    (new Extend\Csrf())
+        ->exemptRoute('fof-oauth.native-token'),
+
+    (new Extend\ThrottleApi())
+        ->set('fof-oauth-native-sign-in', NativeSignIn\NativeSignInThrottler::class),
+
     (new Extend\Auth())
         ->addPasswordChecker('fof-oauth.oauth_only', Auth\OAuthOnlyPasswordChecker::class),
 
