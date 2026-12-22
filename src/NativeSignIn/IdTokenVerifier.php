@@ -124,9 +124,9 @@ class IdTokenVerifier
         }
 
         if (!$this->cache->add("$cacheKey.fetch", 'started', self::KEYS_FETCH_TIME)) {
-            return $claims ?? throw ($this->cache->get("$cacheKey.fetch") === 'done'
+            return $claims ?? throw $this->cache->get("$cacheKey.fetch") === 'done'
                 ? new InvalidIdTokenException('No known key verifies the signature.')
-                : new SigningKeysUnavailableException("The keys at $app->jwksUri are being fetched, or could not be a moment ago.", SigningKeysUnavailableException::REPEATED));
+                : new SigningKeysUnavailableException("The keys at $app->jwksUri are being fetched, or could not be a moment ago.", SigningKeysUnavailableException::REPEATED);
         }
 
         try {
