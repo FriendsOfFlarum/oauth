@@ -25,11 +25,21 @@ class AuthenticationException extends Exception implements KnownError
         'bad_verification_code' => [
             'OAuthException: This authorization code has expired.',
         ],
-        'invalid_state'  => [],
-        'already_linked' => [],
+        'invalid_state'          => [],
+        'already_linked'         => [],
+        'invalid_email'          => [],
+        'provider_misconfigured' => [],
+        'provider_unavailable'   => [],
     ];
 
     public ?string $returnTo = null;
+
+    public ?string $provider = null;
+
+    /**
+     * What went wrong, for the log, in our own words rather than the provider's.
+     */
+    public ?string $detail = null;
 
     public function getShortCode(): string
     {

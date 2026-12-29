@@ -36,8 +36,11 @@ use FoF\OAuth\Tests\fixtures\Flarum\IssuesFlarumIdTokens;
 use FoF\OAuth\Tests\fixtures\NativeSignIn\NativeProvider;
 use FoF\OAuth\Tests\fixtures\ThirdParty\ThirdPartyProvider;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Contracts\Bus\Dispatcher as Bus;
 use Illuminate\Contracts\Cache\Repository as Cache;
@@ -45,6 +48,7 @@ use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Throwable;
@@ -545,6 +549,25 @@ class NativeSignInTest extends TestCase
         $this->mockKeys();
 
         $this->assertRefused($error, $this->exchange($this->idToken('linked-id')));
+    }
+
+    #[Test]
+    #[TestWith([null, 'temporarily_unavailable', 503])]
+    #[TestWith([403, 'access_denied', 400])]
+    public function a_failed_request_to_the_provider_is_logged(?int $answer, string $error, int $status): void
+    {
+        $this->mockKeys();
+        $logs = $this->captureLogs();
+        $request = new Request('GET', 'https://native.example/?q=sample');
+        NativeProvider::$refusal = $answer === null
+            ? new ConnectException('sample', $request)
+            : RequestException::create($request, new Response($answer));
+
+        $this->assertRefused($error, $this->exchange($this->newMember()), $status);
+        $messages = array_column($logs->getRecords(), 'message');
+        $this->assertCount(1, $messages);
+        $this->assertStringStartsWith('[OAuth][native] Native sign-in failed: GuzzleHttp', $messages[0]);
+        $this->assertStringNotContainsString('sample', $messages[0]);
     }
 
     #[Test]

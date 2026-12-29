@@ -195,9 +195,9 @@ class FlarumTest extends ProviderTestCase
             $this->fail('The forum URL should have been rejected.');
         } catch (AuthenticationException $e) {
             $this->assertSame('provider_misconfigured', $e->getShortCode(), 'The user only sees a generic error');
-            $this->assertTrue($this->logs->hasErrorThatContains($reason), 'The reason is logged for the admin');
-            $this->assertFalse($this->logs->hasErrorThatContains('pass'), 'Credentials are not logged');
-            $this->assertFalse($this->logs->hasErrorThatContains('forum=1'), 'The query is not logged');
+            $this->assertStringContainsString($reason, (string) $e->detail, 'The reason is logged for the admin');
+            $this->assertStringNotContainsString('pass', (string) $e->detail, 'Credentials are not logged');
+            $this->assertStringNotContainsString('forum=1', (string) $e->detail, 'The query is not logged');
         }
     }
 

@@ -150,6 +150,6 @@ class UpdateEmailFromProviderTest extends TestCase
 
         $this->listener()->handle($this->event('throwingthirdparty', ['id' => 'tp-1', 'email' => 'user@example.com']));
 
-        $this->assertTrue($this->logs->hasWarningThatContains('verifying the email failed: verification API unavailable'));
+        $this->assertTrue($this->logs->hasWarningThatContains('verifying the email failed: RuntimeException'));
     }
 }

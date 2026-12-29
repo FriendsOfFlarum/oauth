@@ -13,9 +13,11 @@ namespace FoF\OAuth\Tests\integration;
 
 use Dflydev\FigCookies\SetCookies;
 use Flarum\Settings\SettingsRepositoryInterface;
+use FoF\OAuth\Provider;
 use FoF\OAuth\Providers\GitHub;
 use FoF\OAuth\Providers\GitLab;
 use GuzzleHttp\Psr7\Response;
+use League\OAuth2\Client\Provider\AbstractProvider;
 use League\OAuth2\Client\Provider\Github as GithubClient;
 use League\OAuth2\Client\Provider\GithubResourceOwner;
 use League\OAuth2\Client\Token\AccessToken;
@@ -35,8 +37,6 @@ trait PerformsOAuthLogin
      */
     protected function mockGitlab(array $resourceOwner): void
     {
-        $container = $this->app()->getContainer();
-
         $client = $this->getMockBuilder(GitlabClient::class)
             ->setConstructorArgs([[
                 'clientId'     => 'test',
@@ -52,13 +52,7 @@ trait PerformsOAuthLogin
             new GitlabResourceOwner(array_merge(['avatar_url' => 'https://gitlab.example/avatar.png'], $resourceOwner), $accessToken)
         );
 
-        $provider = $this->getMockBuilder(GitLab::class)
-            ->setConstructorArgs([$container->make(SettingsRepositoryInterface::class)])
-            ->onlyMethods(['provider'])
-            ->getMock();
-        $provider->method('provider')->willReturn($client);
-
-        $container->instance(GitLab::class, $provider);
+        $this->mockProviderClient(GitLab::class, $client);
     }
 
     /**
@@ -66,8 +60,6 @@ trait PerformsOAuthLogin
      */
     protected function mockGithub(array $resourceOwner, array $emails): void
     {
-        $container = $this->app()->getContainer();
-
         $client = $this->getMockBuilder(GithubClient::class)
             ->setConstructorArgs([[
                 'clientId'     => 'test',
@@ -82,13 +74,23 @@ trait PerformsOAuthLogin
         $client->method('getResourceOwner')->willReturn(new GithubResourceOwner($resourceOwner));
         $client->method('getResponse')->willReturn(new Response(200, [], (string) json_encode($emails)));
 
-        $provider = $this->getMockBuilder(GitHub::class)
+        $this->mockProviderClient(GitHub::class, $client);
+    }
+
+    /**
+     * @param class-string<Provider> $class
+     */
+    protected function mockProviderClient(string $class, AbstractProvider $client): void
+    {
+        $container = $this->app()->getContainer();
+
+        $provider = $this->getMockBuilder($class)
             ->setConstructorArgs([$container->make(SettingsRepositoryInterface::class)])
             ->onlyMethods(['provider'])
             ->getMock();
         $provider->method('provider')->willReturn($client);
 
-        $container->instance(GitHub::class, $provider);
+        $container->instance($class, $provider);
     }
 
     /**

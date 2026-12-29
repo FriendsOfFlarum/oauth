@@ -21,6 +21,7 @@ use Flarum\User\LoginProvider;
 use Flarum\User\RegistrationToken;
 use Flarum\User\User;
 use FoF\OAuth\Errors\AuthenticationException;
+use FoF\OAuth\Errors\FailureDetail;
 use FoF\OAuth\Events\NativeSignInSuccessful;
 use FoF\OAuth\Events\SettingSuggestions;
 use FoF\OAuth\Events\SigningInFromNativeApp;
@@ -36,6 +37,7 @@ use FoF\OAuth\NativeSignIn\SigningKeysUnavailableException;
 use FoF\OAuth\NativeSignIn\SupportsNativeSignIn;
 use FoF\OAuth\NativeSignIn\UsedIdTokens;
 use FoF\OAuth\Provider;
+use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Contracts\Bus\Dispatcher as Bus;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -170,7 +172,7 @@ class NativeTokenController implements RequestHandlerInterface
     protected function signIn(ServerRequestInterface $request, Provider&SupportsNativeSignIn $provider, array $claims, #[\SensitiveParameter] string $idToken, ?RememberAccessToken &$token): ResponseInterface
     {
         $name = $provider->name();
-        $owner = $this->orRefuse(fn () => $provider->nativeResourceOwner($claims));
+        $owner = $this->orRefuse($provider, fn () => $provider->nativeResourceOwner($claims));
         $identifier = (string) $owner->getId();
 
         if ($identifier === '' || strlen($identifier) > self::MAX_IDENTIFIER_LENGTH) {
@@ -253,7 +255,7 @@ class NativeTokenController implements RequestHandlerInterface
      *
      * @return T
      */
-    protected function orRefuse(callable $callback): mixed
+    protected function orRefuse(Provider $provider, callable $callback): mixed
     {
         try {
             return $callback();
@@ -261,6 +263,14 @@ class NativeTokenController implements RequestHandlerInterface
             throw new NativeSignInException($e->getShortCode(), 'The provider refused the sign-in.');
         } catch (IdentityProviderException $e) {
             throw new NativeSignInException('access_denied', 'The provider refused the sign-in.');
+        } catch (GuzzleException $e) {
+            $this->logger->error("[OAuth][{$provider->name()}] Native sign-in failed: ".FailureDetail::describe($e));
+
+            if (!FailureDetail::isTemporary($e)) {
+                throw new NativeSignInException('access_denied', 'The provider refused the sign-in.');
+            }
+
+            throw new NativeSignInException('temporarily_unavailable', 'The provider could not be reached. Try again later.', 503);
         }
     }
 
@@ -271,7 +281,7 @@ class NativeTokenController implements RequestHandlerInterface
     {
         $given = new Registration();
 
-        $this->orRefuse(function () use ($provider, $given, $owner, $idToken) {
+        $this->orRefuse($provider, function () use ($provider, $given, $owner, $idToken) {
             $provider->suggestions($given, $owner, $idToken);
             $this->events->dispatch(new SettingSuggestions($provider->name(), $given, $owner, $idToken));
         });
@@ -393,7 +403,7 @@ class NativeTokenController implements RequestHandlerInterface
                 $this->bus->dispatch(new ApplyProviderAvatar($user->id, $url));
             }
         } catch (Throwable $e) {
-            $this->logger->warning("[OAuth][{$provider->name()}] Could not apply the provider's avatar to user {$user->id}: {$e->getMessage()}");
+            $this->logger->warning("[OAuth][{$provider->name()}] Could not apply the provider's avatar to user {$user->id}: ".FailureDetail::describe($e));
         }
     }
 
@@ -415,7 +425,7 @@ class NativeTokenController implements RequestHandlerInterface
                 $this->bus->dispatch(new CheckAndUpdateUserEmail($provider->name(), $identifier, $email));
             }
         } catch (Throwable $e) {
-            $this->logger->warning("[OAuth][{$provider->name()}] Email sync skipped: {$e->getMessage()}");
+            $this->logger->warning("[OAuth][{$provider->name()}] Email sync skipped: ".FailureDetail::describe($e));
         }
     }
 }
