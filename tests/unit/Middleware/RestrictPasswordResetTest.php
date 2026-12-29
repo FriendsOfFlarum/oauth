@@ -11,6 +11,7 @@
 
 namespace FoF\OAuth\Tests\unit\Middleware;
 
+use Flarum\Api\ForgotPasswordValidator;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\Testing\unit\TestCase;
 use Flarum\User\User;
@@ -71,7 +72,7 @@ class RestrictPasswordResetTest extends TestCase
         $container = new Container();
         $container->instance('fof-oauth.providers.forum', ['github']);
 
-        $middleware = new RestrictPasswordReset(new OAuthOnly($settings, $container), $users);
+        $middleware = new RestrictPasswordReset(new OAuthOnly($settings, $container), $users, $this->createStub(ForgotPasswordValidator::class));
 
         $request = (new ServerRequest())
             ->withAttribute('routeName', 'forgot')
