@@ -127,9 +127,10 @@ class Flarum extends Provider
 
     protected function misconfigured(string $reason): AuthenticationException
     {
-        $this->container->make(LoggerInterface::class)->error("[OAuth][flarum] The Flarum provider is misconfigured: $reason.");
+        $exception = new AuthenticationException('provider_misconfigured');
+        $exception->detail = $reason;
 
-        return new AuthenticationException('provider_misconfigured');
+        return $exception;
     }
 
     public function options(): array

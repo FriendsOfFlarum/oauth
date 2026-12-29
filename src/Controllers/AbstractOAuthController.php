@@ -13,24 +13,29 @@ namespace FoF\OAuth\Controllers;
 
 use Flarum\Forum\Auth\Registration;
 use Flarum\Forum\Auth\ResponseFactory;
+use Flarum\Foundation\ValidationException;
 use Flarum\Http\RequestUtil;
 use Flarum\Http\UrlGenerator;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\LoginProvider;
 use Flarum\User\User;
 use FoF\OAuth\Errors\AuthenticationException;
+use FoF\OAuth\Errors\FailureDetail;
 use FoF\OAuth\Errors\UnverifiedEmailInUseException;
 use FoF\OAuth\Events\LinkingToProvider;
 use FoF\OAuth\Events\OAuthLoginSuccessful;
 use FoF\OAuth\Jobs\ApplyProviderAvatar;
 use FoF\OAuth\ReturnPath;
+use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Contracts\Cache\Store as CacheStore;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Session\Store;
 use Illuminate\Support\Arr;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response\RedirectResponse;
 use League\OAuth2\Client\Provider\AbstractProvider;
+use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\ResourceOwnerInterface;
 use League\OAuth2\Client\Token\AccessToken;
 use League\OAuth2\Client\Token\AccessTokenInterface;
@@ -39,6 +44,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
+use UnexpectedValueException;
 
 abstract class AbstractOAuthController implements RequestHandlerInterface
 {
@@ -134,12 +140,17 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
             $this->forget(self::SESSION_OAUTH2_PKCE_CODE, $session);
         }
 
-        /** @var AccessToken $token */
-        $token = $provider->getAccessToken('authorization_code', [
-            'code' => Arr::get($request->getQueryParams(), 'code'),
-        ]);
+        try {
+            /** @var AccessToken $token */
+            $token = $provider->getAccessToken('authorization_code', [
+                'code' => Arr::get($request->getQueryParams(), 'code'),
+            ]);
 
-        $resourceOwner = $provider->getResourceOwner($token);
+            $resourceOwner = $provider->getResourceOwner($token);
+        } catch (Throwable $e) {
+            // Provider clients throw all sorts here, down to a TypeError for an unexpected response.
+            throw $this->authenticationFailure($e);
+        }
 
         return $this->handleOAuthResponse($request, $token, $resourceOwner, $session);
     }
@@ -316,10 +327,11 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
                     return $this->unverifiedEmailInUseResponse($e, $returnTo);
                 }
             }
-        } catch (AuthenticationException $e) {
-            $e->returnTo = $returnTo;
+        } catch (AuthenticationException|GuzzleException|IdentityProviderException|InvalidArgumentException|UnexpectedValueException|ValidationException $e) {
+            $failure = $this->authenticationFailure($e);
+            $failure->returnTo = $returnTo;
 
-            throw $e;
+            throw $failure;
         }
 
         // Regenerate session ID after authentication to prevent session fixation.
@@ -328,6 +340,28 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
         $this->dispatchSuccessEvent($token, $resourceOwner, $actor);
 
         return $response;
+    }
+
+    /**
+     * The error to show for a failed login. Only a validation error is chained: its message is written for the user.
+     */
+    protected function authenticationFailure(Throwable $e): AuthenticationException
+    {
+        if ($e instanceof AuthenticationException) {
+            $failure = $e;
+        } else {
+            $failure = match (true) {
+                $e instanceof ValidationException       => new AuthenticationException($e->getMessage(), previous: $e),
+                FailureDetail::isTemporary($e)          => new AuthenticationException('provider_unavailable'),
+                $e instanceof IdentityProviderException => new AuthenticationException($e->getMessage()),
+                default                                 => new AuthenticationException('oauth_error'),
+            };
+            $failure->detail = FailureDetail::describe($e);
+        }
+
+        $failure->provider ??= $this->getProviderName();
+
+        return $failure;
     }
 
     private function blockedCompletion(
@@ -393,7 +427,7 @@ abstract class AbstractOAuthController implements RequestHandlerInterface
                 resolve(BusDispatcher::class)->dispatch(new ApplyProviderAvatar($user->id, $url));
             }
         } catch (Throwable $e) {
-            resolve(LoggerInterface::class)->warning("[OAuth][{$this->getProviderName()}] Could not apply the provider's avatar to user {$user->id}: {$e->getMessage()}");
+            resolve(LoggerInterface::class)->warning("[OAuth][{$this->getProviderName()}] Could not apply the provider's avatar to user {$user->id}: ".FailureDetail::describe($e));
         }
     }
 

@@ -175,7 +175,7 @@ class ThirdPartyProviderTest extends TestCase
         $this->oauthLogin('throwingthirdparty');
 
         $this->assertSame('linked@machine.local', User::find(3)->email);
-        $this->assertCount(1, $this->warnings($logs, 'verifying the email failed: verification API unavailable'));
+        $this->assertCount(1, $this->warnings($logs, 'verifying the email failed: RuntimeException'));
     }
 
     #[Test]

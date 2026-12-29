@@ -96,7 +96,7 @@ A provider whose button label is an admin setting uses that setting instead (see
 The **Flarum** provider lets members log in with their account on another Flarum forum, which needs the [OAuth Provider](https://github.com/flarum/oauth-provider) extension:
 
 1. On that forum's OAuth Provider admin page, add a confidential client whose redirect URI is this forum's callback URL, `https://<your forum>/auth/flarum` (also shown in the provider's settings here). This forum must be served over HTTPS: the OAuth Provider extension only accepts `http://` redirect URIs on loopback addresses. Leave the client's **Allowed scopes** empty, or include `openid profile email`: without `openid` or `email`, logins fail.
-2. Here, enable the Flarum provider and enter that forum's URL, exactly as set in its `config.php`, with the client's ID and secret. The URL must use `https://`; plain `http://` is only accepted for `localhost` and loopback addresses, or while this forum is in debug mode. If logins fail with "unexpected issuer", the forum log says which URL the other forum uses.
+2. Here, enable the Flarum provider and enter that forum's URL, exactly as set in its `config.php`, with the client's ID and secret. The URL must use `https://`; plain `http://` is only accepted for `localhost` and loopback addresses, or while this forum is in debug mode. If logins fail because the URL doesn't match, the forum log says "unexpected issuer" and which URL the other forum uses.
 
 Linked accounts belong to that forum: they are stored with its user ID and its host and path. If you point the provider at a different forum, members link their accounts again (a confirmed email that matches links automatically). Changing only `http://` to `https://` keeps the links.
 
@@ -252,7 +252,7 @@ Accounts are matched by linked account, then by email address, which both the pr
 | `access_denied` | 400 | The provider refused the person. |
 | `too_many_attempts` | 429 | Too many wrong answers to another extension's check, such as a two-factor code. |
 | `unsupported_grant_type` | 400 | `grant_type` isn't the one above. |
-| `temporarily_unavailable` | 503 | The provider's signing keys couldn't be fetched, or are being fetched. Try again after a few seconds. |
+| `temporarily_unavailable` | 503 | The provider couldn't be reached, or its signing keys are being fetched. Try again after a few seconds. |
 
 Other extensions can add errors of their own. A username the forum doesn't accept, too many invalid ID tokens (429) and maintenance mode (503) give Flarum's usual JSON:API errors instead.
 

@@ -150,6 +150,20 @@ Providers can let the forum's own mobile apps sign members in, by implementing `
 
 This adds two database tables, so run `php flarum migrate` after updating.
 
+### 14. Login errors: messages and logging
+
+Failed logins on the website are logged as one line: an error code and a short description of the cause. To tell the member, or the admin, what went wrong, throw an `AuthenticationException` with a short code:
+
+- the member sees the translation `fof-oauth.forum.error.<code>`, which your extension adds to its locale files. Without one they see a generic message;
+- the admin sees the code and the exception's `detail` property in the log. Describe the problem in your own words rather than passing on the provider's response.
+
+```php
+$exception = new AuthenticationException('acme_not_a_member');
+$exception->detail = 'the member is not in the required group';
+
+throw $exception;
+```
+
 ---
 
 ## Full example provider

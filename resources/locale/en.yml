@@ -11,7 +11,7 @@ fof-oauth:
       advanced:
         heading: Advanced
         log-oauth-errors-label: Log OAuth errors
-        log-oauth-errors-help: If enabled, OAuth errors will be logged to the Flarum log. This may help with debugging OAuth issues, but may also contain sensitive information.
+        log-oauth-errors-help: Unexpected OAuth errors are always written to the Flarum log. If enabled, expected ones are too, such as an expired login attempt or an account that is already linked.
       only_icons_label: Only show the Log In Button icons (alternative layout)
       update_email_from_provider_label: Update email address from provider
       update_email_from_provider_help: If enabled, logging in with an OAuth provider whose verified email differs from the user's forum email sends a confirmation link to the new address, and a notice to the current one. The email changes once the link is followed. Providers that cannot confirm the address is verified, including third-party providers that have not been updated to support it, will not change the email address.
@@ -131,7 +131,10 @@ fof-oauth:
       bad_verification_code: Invalid or expired verification token. Please try again.
       invalid_state: Invalid state. Please try again.
       already_linked: This account is already linked to another user.
+      invalid_email: The provider didn't share an email address. Please check your account there has a confirmed email address, then try again.
       provider_misconfigured: This login method isn't set up correctly. Please contact the forum administrators.
+      provider_unavailable: The login provider couldn't be reached. Please try again later.
+      unknown: Something went wrong while logging in with this provider. Please go back and try again.
 
   email:
     provider_email_change_notice:

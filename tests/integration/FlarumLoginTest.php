@@ -24,7 +24,9 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Contracts\Container\Container;
+use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\RequestInterface;
 
 /**
@@ -140,8 +142,11 @@ class FlarumLoginTest extends TestCase
     }
 
     #[Test]
-    public function misconfigured_forum_url_shows_a_generic_error(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function misconfigured_forum_url_shows_a_generic_error(bool $logging): void
     {
+        $this->setting('fof-oauth.log-oauth-errors', (int) $logging);
         $this->config('debug', false);
         $this->setting('fof-oauth.flarum.forum_url', 'http://provider.example');
         $logs = $this->captureLogs();
@@ -153,7 +158,10 @@ class FlarumLoginTest extends TestCase
         // The test app has no language pack, so the page shows the error code instead of its translation.
         $this->assertMatchesRegularExpression('/provider_misconfigured|set up correctly/', $body);
         $this->assertStringNotContainsString('provider.example', $body);
-        $this->assertTrue($logs->hasErrorThatContains('the forum URL http://provider.example must use https'));
+        $this->assertSame(
+            ['[OAuth][flarum] Login failed: provider_misconfigured (the forum URL http://provider.example must use https)'],
+            array_column($logs->getRecords(), 'message')
+        );
     }
 
     #[Test]
@@ -170,6 +178,26 @@ class FlarumLoginTest extends TestCase
     }
 
     #[Test]
+    public function provider_error_shows_and_logs_our_own_message(): void
+    {
+        $this->mockProviderForum(
+            $this->jsonResponse(['error' => 'sample-provider-message'], 400),
+            $this->jwksResponse(0),
+            $this->jsonResponse([]),
+        );
+        $logs = $this->captureLogs();
+
+        $response = $this->oauthCallback('flarum');
+
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertStringNotContainsString('sample-provider-message', (string) $response->getBody());
+        $this->assertSame(
+            ['[OAuth][flarum] Login failed: oauth_error ('.IdentityProviderException::class.')'],
+            array_column($logs->getRecords(), 'message')
+        );
+    }
+
+    #[Test]
     public function userinfo_for_another_subject_is_rejected(): void
     {
         $this->mockProviderForum(
@@ -178,7 +206,6 @@ class FlarumLoginTest extends TestCase
             $this->jsonResponse(['sub' => '42', 'name' => 'Existing', 'email' => 'existing@machine.local', 'email_verified' => true]),
         );
 
-        $this->setting('fof-oauth.log-oauth-errors', 1);
         $logs = $this->captureLogs();
 
         $response = $this->oauthCallback('flarum');
@@ -198,7 +225,6 @@ class FlarumLoginTest extends TestCase
             $this->jsonResponse(['sub' => '42', 'name' => 'Existing', 'email' => 'existing@machine.local', 'email_verified' => true]),
         );
 
-        $this->setting('fof-oauth.log-oauth-errors', 1);
         $logs = $this->captureLogs();
 
         $this->assertEquals(401, $this->oauthCallback('flarum')->getStatusCode());

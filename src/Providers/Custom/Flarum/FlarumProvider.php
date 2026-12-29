@@ -13,8 +13,11 @@ namespace FoF\OAuth\Providers\Custom\Flarum;
 
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
+use Firebase\JWT\JWTExceptionWithPayloadInterface;
 use Firebase\JWT\Key;
 use Firebase\JWT\SignatureInvalidException;
+use FoF\OAuth\Errors\FailureDetail;
+use FoF\OAuth\Errors\ProviderVerificationException;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use League\OAuth2\Client\Grant\AbstractGrant;
 use League\OAuth2\Client\Grant\AuthorizationCode;
@@ -97,7 +100,7 @@ class FlarumProvider extends GenericProvider
         if (is_string($idToken) && $idToken !== '') {
             $this->verifiedSubjects[$token] = $this->verifyIdToken($idToken);
         } elseif ($grant instanceof AuthorizationCode) {
-            throw new IdentityProviderException('The token response has no ID token. The client on the provider forum must allow the openid scope.', 0, $response);
+            throw new ProviderVerificationException('The token response has no ID token. The client on the provider forum must allow the openid scope.', 0, $response);
         }
 
         return $token;
@@ -108,14 +111,14 @@ class FlarumProvider extends GenericProvider
         $subject = $this->verifiedSubjects[$token] ?? null;
 
         if ($subject === null) {
-            throw new IdentityProviderException('The access token did not come with a verified ID token.', 0, []);
+            throw new ProviderVerificationException('The access token did not come with a verified ID token.', 0, []);
         }
 
         /** @var FlarumResourceOwner $owner */
         $owner = parent::getResourceOwner($token);
 
         if ($owner->getSubject() !== $subject) {
-            throw new IdentityProviderException('The UserInfo subject does not match the ID token.', 0, $owner->toArray());
+            throw new ProviderVerificationException('The UserInfo subject does not match the ID token.', 0, $owner->toArray());
         }
 
         return $owner;
@@ -162,13 +165,13 @@ class FlarumProvider extends GenericProvider
         } catch (IdentityProviderException $e) {
             throw $e;
         } catch (Throwable $e) {
-            throw new IdentityProviderException('Invalid ID token: '.$e->getMessage(), 0, []);
+            throw new ProviderVerificationException('Invalid ID token: '.($e instanceof JWTExceptionWithPayloadInterface ? $e->getMessage() : FailureDetail::describe($e)), 0, []);
         } finally {
             JWT::$leeway = $previousLeeway;
         }
 
         if ($claims === null) {
-            throw new IdentityProviderException('Invalid ID token: no signing key of the issuer verifies its signature.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: no signing key of the issuer verifies its signature.', 0, []);
         }
 
         if (($claims->iss ?? null) !== $this->issuer) {
@@ -180,23 +183,23 @@ class FlarumProvider extends GenericProvider
                 json_encode($this->issuer, JSON_UNESCAPED_SLASHES)
             ));
 
-            throw new IdentityProviderException('Invalid ID token: unexpected issuer.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: unexpected issuer.', 0, []);
         }
 
         if (!in_array($this->clientId, (array) ($claims->aud ?? []), true)) {
-            throw new IdentityProviderException('Invalid ID token: not issued to this client.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: not issued to this client.', 0, []);
         }
 
         if (!isset($claims->exp)) {
-            throw new IdentityProviderException('Invalid ID token: no expiry.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: no expiry.', 0, []);
         }
 
         if (!is_string($claims->sub ?? null) || $claims->sub === '') {
-            throw new IdentityProviderException('Invalid ID token: no subject.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: no subject.', 0, []);
         }
 
         if (strlen($claims->sub) > FlarumResourceOwner::MAX_SUBJECT_LENGTH) {
-            throw new IdentityProviderException('Invalid ID token: the subject is too long.', 0, []);
+            throw new ProviderVerificationException('Invalid ID token: the subject is too long.', 0, []);
         }
 
         return $claims->sub;
@@ -262,7 +265,7 @@ class FlarumProvider extends GenericProvider
                 $this->getRequest('GET', $this->jwksUri, ['headers' => ['Accept' => 'application/json']])
             );
         } catch (Throwable $e) {
-            throw new IdentityProviderException("Could not fetch the issuer's JWKS: ".$e->getMessage(), 0, []);
+            throw new ProviderVerificationException("Could not fetch the issuer's JWKS: ".FailureDetail::describe($e), 0, []);
         }
 
         $keys = array_values(array_filter(
@@ -274,7 +277,7 @@ class FlarumProvider extends GenericProvider
         ));
 
         if ($keys === []) {
-            throw new IdentityProviderException("The issuer's JWKS has no RS256 signing key.", 0, []);
+            throw new ProviderVerificationException("The issuer's JWKS has no RS256 signing key.", 0, []);
         }
 
         $this->jwksFetched = true;

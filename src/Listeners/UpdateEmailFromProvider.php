@@ -12,6 +12,7 @@
 namespace FoF\OAuth\Listeners;
 
 use Flarum\Settings\SettingsRepositoryInterface;
+use FoF\OAuth\Errors\FailureDetail;
 use FoF\OAuth\Events\OAuthLoginSuccessful;
 use FoF\OAuth\Jobs\CheckAndUpdateUserEmail;
 use FoF\OAuth\Provider;
@@ -100,7 +101,7 @@ class UpdateEmailFromProvider
             $this->logger()->warning(sprintf(
                 '[fof/oauth] Email sync skipped for provider "%s": verifying the email failed: %s',
                 $provider->name(),
-                $e->getMessage()
+                FailureDetail::describe($e)
             ));
 
             return null;

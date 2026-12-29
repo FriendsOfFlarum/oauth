@@ -11,39 +11,33 @@
 
 namespace FoF\OAuth\Middleware;
 
-use Flarum\Foundation\Config;
-use Flarum\Foundation\ErrorHandling\Reporter;
+use Flarum\Foundation\ValidationException;
 use Flarum\Http\UrlGenerator;
 use Flarum\Locale\TranslatorInterface;
+use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\OAuth\Controllers\AbstractOAuthController;
 use FoF\OAuth\Errors\AuthenticationException;
+use FoF\OAuth\Errors\FailureDetail;
 use FoF\OAuth\ReturnPath;
 use Illuminate\Contracts\Cache\Store as CacheStore;
-use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\View\Factory as ViewFactory;
-use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\HtmlResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
 
 class ErrorHandler implements MiddlewareInterface
 {
-    protected bool $debugMode;
-
-    protected iterable $reporters;
-
     public function __construct(
         protected ViewFactory $view,
         protected TranslatorInterface $translator,
         protected UrlGenerator $url,
         protected CacheStore $cache,
-        Config $config,
-        Container $container
+        protected SettingsRepositoryInterface $settings,
+        protected LoggerInterface $logger
     ) {
-        $this->debugMode = (bool) Arr::get($config, 'debug', true);
-        $this->reporters = $container->tagged(Reporter::class);
     }
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
@@ -51,7 +45,7 @@ class ErrorHandler implements MiddlewareInterface
         try {
             return $handler->handle($request);
         } catch (AuthenticationException $exception) {
-            $this->report($exception);
+            $this->log($exception);
 
             $returnTo = $exception->returnTo === null
                 ? $this->resolveReturnTo($request)
@@ -62,7 +56,7 @@ class ErrorHandler implements MiddlewareInterface
                 ->with('returnUrl', $returnTo)
                 ->with('backLabel', $this->translator->trans('fof-oauth.forum.error.back_button'));
 
-            return new HtmlResponse($view->render(), 401);
+            return new HtmlResponse($view->render(), 401, ['Referrer-Policy' => 'no-referrer']);
         }
     }
 
@@ -84,20 +78,52 @@ class ErrorHandler implements MiddlewareInterface
 
     protected function getMessage(AuthenticationException $exception): string
     {
+        // Validation messages are written for the user.
+        if ($exception->getPrevious() instanceof ValidationException) {
+            return $exception->getMessage();
+        }
+
         $code = $exception->getShortCode();
+
+        $code = $this->isKnown($code) ? $code : 'unknown';
+
+        return $this->translation($code) ?? $code;
+    }
+
+    /**
+     * Whether a short code is one of ours or another extension's, rather than a raw provider message.
+     */
+    protected function isKnown(string $code): bool
+    {
+        return isset(AuthenticationException::MESSAGE_TYPES[$code]) || $this->translation($code) !== null;
+    }
+
+    protected function translation(string $code): ?string
+    {
         $key = "fof-oauth.forum.error.$code";
         $translation = $this->translator->trans($key);
 
-        // Fall back to the short code if no translation exists, never expose raw exception messages.
-        return $key === $translation ? $code : $translation;
+        return $translation === $key ? null : $translation;
     }
 
-    protected function report(AuthenticationException $e): void
+    /**
+     * Log the error code and a short description, not the exception's message or trace.
+     */
+    protected function log(AuthenticationException $exception): void
     {
-        if ($e->shouldBeReported()) {
-            foreach ($this->reporters as $reporter) {
-                $reporter->report($e);
-            }
+        if (!$exception->shouldBeReported() && !$this->settings->get('fof-oauth.log-oauth-errors')) {
+            return;
         }
+
+        $code = $exception->getShortCode();
+        $known = $this->isKnown($code);
+        $cause = $exception->getPrevious() ?? ($known ? null : $exception);
+        $detail = $exception->detail ?? ($cause === null ? null : FailureDetail::describe($cause));
+
+        $this->logger->error(
+            '[OAuth]'.($exception->provider === null ? '' : "[$exception->provider]")
+            .' Login failed: '.($known ? $code : 'oauth_error')
+            .($detail === null ? '' : " ($detail)")
+        );
     }
 }
