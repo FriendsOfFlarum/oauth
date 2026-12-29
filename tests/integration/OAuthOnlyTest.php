@@ -34,8 +34,9 @@ class OAuthOnlyTest extends TestCase
                 $this->normalUser(),
             ],
             'password_tokens' => [
-                ['token' => 'member-reset-token', 'user_id' => 2, 'created_at' => Carbon::now()],
-                ['token' => 'admin-reset-token', 'user_id' => 1, 'created_at' => Carbon::now()],
+                // Core ignores a reset request within minutes of the account's last token.
+                ['token' => 'member-reset-token', 'user_id' => 2, 'created_at' => Carbon::now()->subHour()],
+                ['token' => 'admin-reset-token', 'user_id' => 1, 'created_at' => Carbon::now()->subHour()],
             ],
             'registration_tokens' => [
                 [
