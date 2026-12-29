@@ -12,11 +12,14 @@
 namespace FoF\OAuth\Tests\integration;
 
 use Carbon\Carbon;
+use Flarum\Api\ForgotPasswordValidator;
+use Flarum\Extend;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\PasswordToken;
 use Flarum\User\User;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\ResponseInterface;
 
 class OAuthOnlyTest extends TestCase
@@ -167,6 +170,25 @@ class OAuthOnlyTest extends TestCase
     }
 
     #[Test]
+    #[TestWith(['admin@machine.local'])]
+    #[TestWith(['normal@machine.local'])]
+    #[TestWith(['nobody@machine.local'])]
+    public function forgot_password_applies_validation_rules_of_other_extensions(string $email): void
+    {
+        $this->extend(
+            (new Extend\Validator(ForgotPasswordValidator::class))
+                ->configure(fn ($flarumValidator, $validator) => $validator->addRules(['captcha' => 'required']))
+        );
+
+        $refused = $this->forgot($email);
+
+        $this->assertEquals(422, $refused->getStatusCode());
+        $this->assertStringContainsString('captcha', (string) $refused->getBody());
+        $this->assertEquals(204, $this->forgot($email, ['captcha' => 'solved'])->getStatusCode());
+        $this->assertNotNull(PasswordToken::query()->find('member-reset-token'));
+    }
+
+    #[Test]
     public function member_cannot_open_reset_page_with_previously_issued_token(): void
     {
         $response = $this->send($this->request('GET', '/reset/member-reset-token'));
@@ -239,11 +261,11 @@ class OAuthOnlyTest extends TestCase
         );
     }
 
-    protected function forgot(string $email): ResponseInterface
+    protected function forgot(string $email, array $attributes = []): ResponseInterface
     {
         return $this->send(
             $this->request('POST', '/api/forgot', [
-                'json' => compact('email'),
+                'json' => ['email' => $email] + $attributes,
             ])->withAttribute('bypassCsrfToken', true)
         );
     }
