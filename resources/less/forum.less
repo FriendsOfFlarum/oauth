@@ -1,6 +1,20 @@
 @import "common/flarum-logo";
 
 .LogInButtons {
+  // Core fixes the width at 200px, which is too narrow for many labels.
+  width: fit-content;
+  min-width: ~"min(200px, 100%)";
+  max-width: 100%;
+
+  .FoFLogInButton {
+    white-space: normal;
+    overflow-wrap: anywhere;
+
+    .Button-icon {
+      flex-shrink: 0;
+    }
+  }
+
   .LogInButtonContainer {
     margin-bottom: 5px;
 
